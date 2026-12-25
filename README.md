@@ -2,11 +2,111 @@
 
 An agentic application for investigating, analysing and organising a cloud storage container and its contents, including files and folders. The application aims to understand existing storage structures, identify duplication and organisational problems, and develop evidence-based reorganisation plans.
 
+## What the Program Does
+
+The program examines one existing S3 bucket, or one folder within it, and writes a Markdown report describing its current state. It runs on your computer and never changes anything in S3.
+
+```text
+S3 → list metadata → local inventory → 6 bounded tools → agent → report
+         (code)            (code)           (code)       (model)
+```
+
+1. **Lists the bucket.** It collects each object's name, size, modified date, storage class and ETag (an S3 fingerprint). It doesn't open any files at this stage.
+2. **Analyses the list in memory.** Ordinary code calculates:
+   - storage use by top-level folder, file type, storage class and age, plus the largest files;
+   - organisational problems, such as empty or temporary files, names like `report (1)` or `_final`, very deep or overcrowded folders, and near-identical folder names;
+   - suspected duplicate files and folders.
+3. **Lets an agent investigate** (`npm run assess` only). A model explores the results through six read-only tools, choosing which folders and duplicates to look into.
+4. **Verifies selected duplicates.** When the agent asks, the program downloads the suspected files and compares their SHA-256 hashes locally. Files are not saved to disk, and their contents are never sent to the model.
+5. **Writes the report** to `reports/`. The model's assessment and the facts measured by code are in separate sections, so you can check one against the other.
+
+Duplicates are **suspected** when their size and ETag match, or their size and filename match. They are **verified** only when their SHA-256 hashes match. Duplicate folders can only be suspected.
+
+| Command | Uses a model | Downloads file contents | Result |
+| --- | --- | --- | --- |
+| `npm run scan` | No | No | Measured facts, with suspected duplicates counted |
+| `npm run assess` | Yes | Only to verify duplicates | Measured facts, verified duplicates and the agent's assessment |
+
+## Before You Run It
+
+- **File and folder names are sent to the model provider** by `npm run assess`; file contents never are. If the names are confidential, use only `npm run scan`.
+- **Verification can incur small AWS charges.** It downloads up to 500 MB per run. Listing the bucket also makes S3 requests, which AWS charges for.
+- **Large buckets are cut off at 50,000 objects**, and the report says so. Set `S3_PREFIX` to assess one area at a time.
+- **Some storage is not counted.** Noncurrent object versions and incomplete multipart uploads are not visible, so your bill may show more storage than the report.
+- **Some duplicates cannot be verified.** This applies to archived objects, and to objects encrypted with a customer-managed KMS key, because the program does not request `kms:Decrypt`.
+- **Local output contains file and folder names.** `state/`, `logs/` and `reports/` are ignored by Git, but take care when sharing them.
+- **Node.js 22 will be needed for future AWS SDK updates**, starting with versions released after early January 2027. Node.js 20 works with the installed version.
+
+These limits, and others, are set in `src/config.mjs`.
+
+## Running the Assessment
+
+1. Install the dependencies and run the tests. The tests use neither AWS nor a real model.
+
+   ```bash
+   npm install
+   npm test
+   ```
+
+2. Create your configuration file. It is ignored by Git.
+
+   ```bash
+   cp .env.example .env
+   ```
+
+3. Fill in `.env`:
+
+   | Setting | Value |
+   | --- | --- |
+   | `S3_BUCKET` | Name of the bucket to assess |
+   | `S3_PREFIX` | Folder to assess, ending in `/`; leave empty for the whole bucket |
+   | `AWS_REGION` | The bucket's region |
+   | `AWS_PROFILE` | An AWS profile already configured on your computer |
+   | `ASSESSOR_ROLE_ARN` | ARN of the IAM role the program will assume |
+   | `MODEL_API`, `MODEL_ID` | `anthropic` or `openai`, and a model your account can use |
+   | `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` | Needed only for `npm run assess` |
+
+   Do not put AWS access keys in this file.
+
+4. Set up the role. You can use any role that your profile can assume and that can read the bucket. If you don't have one, enter the ARN you intend to use in `.env`, then print the permissions the role needs:
+
+   ```bash
+   npm run --silent scan -- --print-policy
+   ```
+
+   Create the role in IAM with that policy, and set its trust policy to allow your profile's identity to assume it. The program never creates or changes IAM resources.
+
+5. Run a scan without a model, and check that the facts look right:
+
+   ```bash
+   npm run scan
+   ```
+
+6. Run the full assessment:
+
+   ```bash
+   npm run assess
+   ```
+
+The program prints the locations of the report and the audit log when it finishes. If the agent stops early, for example because it reached a limit, the report is marked as incomplete.
+
+## How the Guardrails Are Enforced
+
+| Guardrail | Enforcement |
+| --- | --- |
+| Read-only, scoped AWS access | `src/s3.mjs` assumes the role with a session policy allowing only `s3:ListBucket` and `s3:GetObject` in scope |
+| No other AWS operations | A transport guard in `src/s3.mjs` rejects any S3 HTTP request except those two |
+| No shell or arbitrary AWS access for the agent | Six registered tools in `src/tools.mjs`; built-in tools are disabled |
+| No contents or credentials sent to the model | Objects are hashed locally, and tools return only metadata and verdicts |
+| Untrusted names | Escaped, truncated and returned only as tool data; no tool accepts an S3 key for downloading |
+| Bounded consumption | `LIMITS` in `src/config.mjs` |
+| Auditing | `logs/audit-*.jsonl`, written before each action |
+
 ## Development Setup
 
 ### Prerequisites
 
-- Node.js and npm
+- Node.js 20.6 or later, and npm
 - Claude Code
 
 ### OpenWorker Harness Builder

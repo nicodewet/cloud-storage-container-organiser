@@ -1,0 +1,13 @@
+node_modules/
+
+# Secrets: only the blank template is committed
+.env
+.env.*
+!.env.example
+
+# Local output; contains bucket object names
+state/
+reports/
+logs/
+
+.DS_Store
