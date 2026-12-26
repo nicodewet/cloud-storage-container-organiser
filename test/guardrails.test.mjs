@@ -1,3 +1,4 @@
+import { fakeModel } from './model.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -175,30 +176,6 @@ test('hostile names are escaped and truncated', () => {
   assert.equal(clean('a\u001b[2J\u202eb'), 'a\\u{1b}[2J\\u{202e}b');
   assert.ok(clean('x'.repeat(5000)).length < 250);
 });
-
-/** A scripted OpenAI-compatible model that records everything it is sent. */
-async function fakeModel(toolCalls) {
-  const bodies = [];
-  const server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    bodies.push(body);
-    const call = toolCalls[bodies.length - 1];
-    const delta = call
-      ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${bodies.length}`, type: 'function', function: { name: call[0], arguments: JSON.stringify(call[1]) } }] }
-      : { role: 'assistant', content: 'Fixture report.' };
-    const base = { id: 'x', object: 'chat.completion.chunk', created: 1, model: 'fixture' };
-    res.writeHead(200, { 'content-type': 'text/event-stream' });
-    for (const chunk of [
-      { ...base, choices: [{ index: 0, delta, finish_reason: null }] },
-      { ...base, choices: [{ index: 0, delta: {}, finish_reason: call ? 'tool_calls' : 'stop' }] },
-      { ...base, choices: [], usage: { prompt_tokens: 1000, completion_tokens: 10, total_tokens: 1010 } },
-    ]) res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-    res.end('data: [DONE]\n\n');
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  return { bodies, close: () => server.close(), provider: { name: 'fixture', api: 'chat-completions', baseUrl: `http://127.0.0.1:${server.address().port}/v1` } };
-}
 
 async function runFixture(toolCalls, limits = LIMITS) {
   const dir = mkdtempSync(join(tmpdir(), 'assessor-test-'));

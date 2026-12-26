@@ -5,10 +5,10 @@ import { clean, listFolder, organisationalProblems, overview, suspectedDuplicate
 
 const ARCHIVED = new Set(['GLACIER', 'DEEP_ARCHIVE']);
 const schema = (properties = {}) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
-// Unknown errors are reduced to their class name: messages may carry account details.
-const errorCode = error => error instanceof GuardrailError ? error.code : clean(error?.name ?? 'Error', 60);
+// Only application-defined error codes can enter model context.
+const errorCode = error => error instanceof GuardrailError ? error.code : 'read_failed';
 
-export function createTools({ inventory, bucket, prefix, limits, audit }) {
+export function createTools({ inventory, bucket, prefix, limits, audit, sensitive = () => false, onResult = () => {}, signal }) {
   const groups = suspectedDuplicates(inventory);
   const duplicateFolders = suspectedDuplicateFolders(inventory);
   const verifications = new Map();
@@ -17,10 +17,10 @@ export function createTools({ inventory, bucket, prefix, limits, audit }) {
   async function verify(group, signal) {
     const unverified = [];
     for (const object of group.members) {
+      signal?.throwIfAborted();
       if (hashes.has(object.key)) continue;
       if (ARCHIVED.has(object.storageClass)) { unverified.push({ key: clean(object.key), reason: 'archived' }); continue; }
       try {
-        signal?.throwIfAborted();
         hashes.set(object.key, await bucket.sha256(object, signal));
       } catch (error) {
         unverified.push({ key: clean(object.key), reason: errorCode(error) });
@@ -28,7 +28,11 @@ export function createTools({ inventory, bucket, prefix, limits, audit }) {
     }
     const sets = new Map();
     for (const { key } of group.members)
-      if (hashes.has(key)) sets.set(hashes.get(key), [...(sets.get(hashes.get(key)) ?? []), key]);
+      if (hashes.has(key)) {
+        const digest = hashes.get(key);
+        if (!sets.has(digest)) sets.set(digest, []);
+        sets.get(digest).push(key);
+      }
     const verified = [...sets.values()].filter(keys => keys.length > 1);
     const result = {
       groupId: group.id,
@@ -90,19 +94,36 @@ export function createTools({ inventory, bucket, prefix, limits, audit }) {
   const guarded = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, {
     ...tool,
     execute: async (args, context = {}) => {
-      const callId = context.callId ?? null;
+      const callId = calls + 1;
       const started = Date.now();
       calls++;
-      audit('tool_started', { tool: name, callId, args }); // throws => the tool does not run
+      audit('tool_started', { tool: name, callId }); // throws => the tool does not run
       let result;
       try {
         if (calls > limits.maxToolCalls) throw new GuardrailError('tool_call_budget_exhausted');
-        result = await tool.execute(args, context.signal);
+        const fields = tool.inputSchema.required;
+        if (!args || Array.isArray(args) || typeof args !== 'object' ||
+            Object.keys(args).length !== fields.length || fields.some(k => !Object.hasOwn(args, k)) ||
+            sensitive(JSON.stringify(args)) ||
+            (name === 'list_folder' && (typeof args.path !== 'string' || args.path.length > 1024 ||
+              /(^\/|(?:^|\/)\.{1,2}(?:\/|$)|[\\\p{C}])/u.test(args.path))) ||
+            (name === 'suspected_duplicates' && (!Number.isInteger(args.page) || args.page < 1 || args.page > 1000)))
+          throw new GuardrailError('invalid_arguments');
+        if (name === 'verify_duplicates' && (typeof args.groupId !== 'string' || !/^dup-[0-9]{1,6}$/.test(args.groupId)))
+          throw new GuardrailError('unknown_group_id');
+        const active = signal && context.signal ? AbortSignal.any([signal(), context.signal]) : signal?.() ?? context.signal;
+        active?.throwIfAborted();
+        result = await tool.execute(args, active);
+        if (sensitive(JSON.stringify(result))) throw new GuardrailError('sensitive_metadata_omitted');
         if (JSON.stringify(result).length > limits.maxToolResultChars) throw new GuardrailError('result_too_large');
       } catch (error) {
         result = { error: errorCode(error) };
       }
-      audit('tool_finished', { tool: name, callId, ms: Date.now() - started, resultChars: JSON.stringify(result).length, error: result.error ?? null });
+      audit('tool_finished', {
+        tool: name, callId, ms: Date.now() - started, resultChars: JSON.stringify(result).length,
+        error: result.error ?? null, status: result.status, unverified: result.unverifiedFiles,
+      });
+      onResult(name, result);
       return result;
     },
   }]));

@@ -47,3 +47,15 @@ export function loadModelConfig(env = process.env) {
     },
   };
 }
+
+export const WEB_LIMITS = Object.freeze({
+  ...LIMITS,
+  maxOutputTokensPerCall: 1536,
+  executionMs: 300_000,
+  transferBytes: 768 * 1024 * 1024,
+  metadataBytes: 16 * 1024 * 1024,
+  folderEntries: 100_000,
+  contextBytes: 96 * 1024,
+  responseBytes: 256 * 1024,
+  stateBytes: 32 * 1024 * 1024,
+});

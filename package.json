@@ -9,11 +9,13 @@
   "scripts": {
     "assess": "node --env-file=.env src/main.mjs",
     "scan": "node --env-file=.env src/main.mjs --no-agent",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "web": "node --env-file=.env src/web.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1197.0",
     "@aws-sdk/credential-providers": "3.1197.0",
-    "@openworkerai/harness-sdk": "0.1.0-beta.6"
+    "@openworkerai/harness-sdk": "0.1.0-beta.6",
+    "@smithy/core": "3.43.3"
   }
 }

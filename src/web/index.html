@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Storage investigator</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+<main>
+<header><b>Storage investigator</b><small>Read only</small></header>
+<form id="login">
+<h1>Connect to your local session</h1>
+<label for="code">Enter the private access code from your terminal.</label>
+<div><input id="code" type="password" autocomplete="off" required><button>Connect</button></div>
+</form>
+<section hidden>
+<button id="reset">New conversation</button>
+<h1 id="scope"></h1>
+<p id="privacy"></p>
+<details><summary>Session usage and limits</summary><pre id="usage"></pre><pre id="limits"></pre></details>
+<article aria-live="polite"></article>
+<form id="ask">
+<label for="question">Ask about this scope</label>
+<div><input id="question" placeholder="How many objects are in the photos folder?" maxlength="2000" required autocomplete="off"><button>Ask</button></div>
+</form>
+</section>
+<p role="status"></p>
+</main>
+</html>

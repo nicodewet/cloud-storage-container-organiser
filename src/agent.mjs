@@ -7,16 +7,16 @@ Call duplicates "verified" only when verify_duplicates returned verified_duplica
 Finish with a concise Markdown report: summary, storage utilisation, folder structure, duplication (verified and suspected separately), organisational problems, limitations.
 Support each claim with figures from tools. Say what is unknown. Assess the current state only; do not claim to have changed anything.`;
 
-/** Runs one assessment. `provider` is a harness model provider definition. */
-export async function runAgent({ tools, stateDir, provider, model, limits, audit, onActivity = () => {}, signal }) {
+/** Opens a fresh caller-owned agent session. `provider` is a harness model provider definition. */
+export async function openAgent({ tools, stateDir, provider, model, limits, instructions = INSTRUCTIONS }) {
   // The Rust runtime gets an allowlisted environment, which excludes AWS_* variables.
   const harness = await Harness.start({ stateDir, sandbox: 'off' });
   try {
     await harness.setModelProvider(provider);
     await harness.registerTools({ namespace: 'storage', tools });
     const agent = harness.createAgent({
-      name: 'storage-assessor-v1',
-      instructions: INSTRUCTIONS,
+      name: instructions === INSTRUCTIONS ? 'storage-assessor-v1' : 'storage-chat-v1',
+      instructions,
       defaultModel: { provider: provider.name, name: model },
       tools: Object.keys(tools).map(name => `storage.${name}`),
       planning: false, memory: false, scheduling: false,
@@ -26,11 +26,23 @@ export async function runAgent({ tools, stateDir, provider, model, limits, audit
       approvals: { mode: 'never' },
       limits: {
         maxModelCalls: limits.maxModelCalls, maxOutputTokens: limits.maxOutputTokens,
-        maxOutputTokensPerCall: limits.maxOutputTokensPerCall, summaryTokens: 2048,
+        maxOutputTokensPerCall: limits.maxOutputTokensPerCall,
+        summaryTokens: Math.min(2048, Math.floor(limits.maxOutputTokens / 4), limits.maxOutputTokensPerCall),
       },
     });
     await agent.ready();
     const session = await agent.newSession();
+    return { session, close: () => harness.shutdown() };
+  } catch (error) {
+    await harness.shutdown();
+    throw error;
+  }
+}
+
+export async function runAgent(options) {
+  const { signal, audit, limits, onActivity = () => {} } = options;
+  const { session, close } = await openAgent(options);
+  try {
     const cancel = () => { session.cancel().catch(() => {}); };
     signal?.addEventListener('abort', cancel, { once: true });
     if (signal?.aborted) return { status: 'cancelled', text: '' };
@@ -51,7 +63,7 @@ export async function runAgent({ tools, stateDir, provider, model, limits, audit
     audit('run_finished', { status: result.status, limitReached: result.limitReached ?? null, inputTokens });
     return { status: result.status, limitReached: result.limitReached, text: result.finalOutput ?? '', providerError: result.providerError, inputTokens };
   } finally {
-    await harness.shutdown();
+    await close();
   }
 }
 

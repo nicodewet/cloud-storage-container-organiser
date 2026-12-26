@@ -1,21 +1,56 @@
 # Delivery status
 
-**Next priority — [SPEC-001, Local Web Application](001-local-web-application/spec.md).** Specified and outstanding. The current milestone is a read-only CLI assessor. No web acceptance criteria have been verified.
+**[SPEC-001, Local Web Application](001-local-web-application/spec.md) is incomplete.**
+The local conversation is implemented. Live external model qualification
+(AC-020) remains outstanding. [Product requirements](PRODUCT.md) and
+[mandatory guardrails](GUARDRAILS.md) continue to apply.
 
-[Product requirements](PRODUCT.md) and [mandatory guardrails](GUARDRAILS.md) govern every increment. The source must remain unchanged. The target is a new, logically organised S3 repository of directly accessible files with no archive containers.
+## Verification on 2026-12-26
 
-## Evidence and limitations
+Node 20.20.2 on macOS. `npm test` passed **38/38**, including all 15
+[regressions](../test/guardrails.test.mjs) and 23 [web checks](../test/web.test.mjs).
+The separate [Firefox check](../test/browser.mjs) passed **1/1** using
+headless Firefox 162 and Puppeteer Core 24.31.0. The tests use synthetic
+objects, mocked AWS, the real OpenWorker SDK and native runtime, and a
+scripted local model. See [reproduction instructions](../docs/DEVELOPMENT.md#local-web-verification).
 
-At `ae27980`, application code and tests are unchanged since `5daabc7`. On 2026-12-26, `npm test` passed **15/15** on Node 20.20.2. The [suite](../test/guardrails.test.mjs) uses synthetic objects, a fake S3 transport and local STS and model servers. Verification below covers those cases only. No live AWS, external model, browser or migration behaviour was tested.
+| Criterion | Status and evidence |
+| --- | --- |
+| AC-001 | Passed locally. `npm run web` served the login page with isolated synthetic settings. The test server bound to 127.0.0.1 and Firefox displayed the fixture scope. |
+| AC-002 | Passed. Captured model input and rendered reply through OpenWorker. |
+| AC-003 | Passed. The photos folder has one object. The tool result reached the provider and Firefox showed both the count and expandable evidence. |
+| AC-004 | Passed. Indirect follow-up retained the marker and prior tool context, obtained new evidence and listed once. |
+| AC-005 | Passed. Reset, fresh server and changed prefix isolated views and model requests. Old revisions were rejected. |
+| AC-006 | Passed. Firefox saw listing and verification progress during transport delays with earlier messages readable. |
+| AC-007 | Passed. Truncation, unreadable objects and a failed provider produced distinct incomplete states. |
+| AC-008 | Passed with fixtures. Evidence events distinguish counts, suspected trees, matching hashes and failed reads. Firefox checked the count and unreadable warning. |
+| AC-009 | Passed with fixtures. Disclosure appeared before the first model call. Captures excluded known credentials and file bytes. Mocked OpenAI and Anthropic requests used fixed URLs and auth headers with redirects disabled. |
+| AC-010 | Passed. Provider error markers were absent from browser responses, rendered text and audit. Web mode emits no report. |
+| AC-011 | Passed. SDK wire tests rejected writes, other buckets and prefixes. Harness rejected an unregistered tool. |
+| AC-012 | Passed. Bad Host, origin, code, revision, user payloads, overrides and traversal arguments rejected. |
+| AC-013 | Passed. Hostile filenames and reply markup remained inert in Firefox. No external loads or added tools. |
+| AC-014 | Passed for tested budgets. Multi-turn counters, retries, failed calls, STS, execution clock, input and output reservations, tool and transfer limits and refusal of client overrides were exercised. |
+| AC-015 | Passed for tested workload limits. Small metadata, inventory, tool, context and state thresholds caused visible omissions or termination. See quota limitations below. |
+| AC-016 | Passed. Owner-only audit, tool outcomes, denial and exhaustion events, inaccessible audit routes and stale revisions checked. |
+| AC-017 | Passed. Reset, end, disconnect and shutdown checks left no session or scratch directory. |
+| AC-018 | Verified in two parts. Documented production command and login shell smoke-tested with synthetic settings. Firefox completed the question and follow-up against the same server with injected fixtures. No real credentials used. |
+| AC-019 | Passed. Automated runs recorded above. |
+| AC-020 | **Unverified.** Requires separate authorisation for an external provider with synthetic storage. Record a redacted tool result and contextual follow-up before closing the feature. |
 
-| Capability | Implementation status | Verified by tests and remaining gaps |
-| --- | --- | --- |
-| Source investigation | Implemented in [s3.mjs](../src/s3.mjs) and [main.mjs](../src/main.mjs). Scoped listing, local analysis and Markdown reports. | Tests cover temporary role credentials, session policy, listing and rejection of writes and out-of-scope requests. Report generation and truncated pagination lack end-to-end coverage. |
-| Agent investigation | Partial. [agent.mjs](../src/agent.mjs) sends one fixed prompt in a fresh session. | The real harness exposes six tools, receives tool evidence and rejects an unregistered tool. No user-directed dialogue or follow-up context. |
-| Duplicate and unnecessary file detection | Partial. [Analysis](../src/analysis.mjs) flags names and matching trees. [Tools](../src/tools.mjs) hash selected nonempty object groups. | Tests confirm SHA-256 matches, mismatches and failed reads. Different names and ETags can hide identical files. Groups can overlap. Folder matches remain suspected. Fixed rules cannot authorise exclusions. |
-| Safety and observability | Partial. Per-run limits, restricted tools, local state and [audit events](../src/audit.mjs). | Tests cover retries, download and tool limits, model calls, token cancellation, hostile names, selected secret leaks and audit failure. Input cancellation follows usage reports. No explicit elapsed-time, memory or temporary storage budgets. Tool logs record timing and errors without full verdict evidence. |
+## Remaining limits
 
-The in-memory inventory stops at 50,000 current objects. Separate prefix scans cannot reconcile across runs. S3 archival storage classes and missing decryption permissions can prevent reads. Archive files are opaque objects. See [operational limits](../docs/CONFIGURATION.md) and [architecture](../docs/ARCHITECTURE.md). No preservation plan, approval, destination writer or migration verifier exists.
+- No live AWS, external model, IAM changes or migrations. Scripted replies
+  cannot establish model accuracy, tool selection quality or live API compatibility.
+- One local conversation at a time. Web credential sources must resolve locally.
+  See [configuration](../docs/CONFIGURATION.md#web-session) for cumulative
+  reservations, workload bounds and temporary storage polling. These tests do
+  not establish hard OS quotas or exact provider billing. Forced termination
+  can leave private state. Unknown secrets in free text cannot be reliably detected.
+- The [CLI and web server](../docs/ARCHITECTURE.md) share the six read-only
+  tools. Inventory covers current versions only. Separate prefixes cannot be
+  reconciled. Matching trees remain suspected. Archived and KMS-protected
+  objects can remain unreadable. Different names and ETags can hide matches.
+  No exclusion or preservation decision follows from these checks.
 
 ## Approved roadmap
 
@@ -37,15 +72,3 @@ Identifiers are stable. Only SPEC-001 has a feature specification. Later feature
 | SPEC-012 | Verify integrity and reconcile every operation and exclusion against the manifest. Confirm verified retained equivalents, no archive containers and actual storage change. Report failures and block completion on unresolved archives or unmet checks | SPEC-009, SPEC-011 |
 
 Format extensions feed the same inventory and downstream checks. Unsupported archives remain explicit blockers to completion. Never copy them intact. Migration remains incomplete until SPEC-012 verifies the result.
-
-## SPEC-001 review resolution
-
-The approved refinements are incorporated in [SPEC-001](001-local-web-application/spec.md).
-They cover session scope, evidence reuse, cumulative limits, browser and
-backend controls, privacy and auditability. GR-034 now distinguishes authorised
-provider authentication from disclosure in model context. Existing problem
-flags remain available. Cloud deployment is outside initial scope.
-
-The specification review is resolved. Implementation and verification remain
-outstanding. Track automated checks (AC-001–AC-017), documentation and regression
-evidence (AC-018–AC-019) and live model verification (AC-020) separately.

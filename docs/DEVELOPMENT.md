@@ -47,3 +47,18 @@ Codex loads `.agents/skills/openworker-harness-builder/`. Invoke `$openworker-ha
 
 - [OpenWorker](https://github.com/andrewyng/openworker)
 - [Agent Harness Engineering – DeepLearning.AI](https://www.deeplearning.ai/courses/agent-harness-engineering)
+
+## Local web verification
+
+Run `npm test` for CLI and web backend checks. [Web fixtures](../test/fixture.mjs)
+inject synthetic S3 transport and a scripted loopback provider. Tests of
+external authentication intercept fetch before dispatch.
+
+For the separate [headless browser test](../test/browser.mjs), use Firefox
+and puppeteer-core 24.31.0. Set FIREFOX to the executable and, if installed
+outside the checkout, PUPPETEER_MODULE to the absolute path of its ESM
+puppeteer-core.js entry point. Run `node --test test/browser.mjs`.
+This starts the same web server with fixtures, opens the printed-code login
+flow programmatically and exercises a question, follow-up and reset. It
+does not verify a live model. Keep that check separately authorised and use
+synthetic storage only.

@@ -1,6 +1,6 @@
 # Read-only assessment architecture
 
-[main.mjs](../src/main.mjs) orchestrates one run. Both commands build the same in-memory inventory. Only `assess` starts the agent.
+[main.mjs](../src/main.mjs) orchestrates one run. Both CLI commands build the same in-memory inventory. Of these, only `assess` starts the agent.
 
 ```text
 S3 listing → local inventory → measured facts ──────────────→ Markdown report
@@ -38,3 +38,31 @@ Rules flag empty, system and temporary files, missing extensions, problematic ch
 - The transport, verification code, tool wrappers and harness enforce [resource limits](CONFIGURATION.md#per-run-limits). Oversized tool results return errors.
 - [audit.mjs](../src/audit.mjs) synchronously appends timestamped JSON lines to `logs/audit-<run-id>.jsonl`. Each tool invocation and S3 HTTP attempt must log successfully before execution. Other events record run scope and limits, inventory completion, tool timing and errors, model usage and agent completion.
 - `reports/assessment-<run-id>.md` separates any model narrative from code-generated JSON covering the overview, problems, suspected group counts, verification outcomes and usage.
+
+## Local conversation
+
+[web.mjs](../src/web.mjs) serves a static login shell on an ephemeral IPv4
+loopback port. The terminal code stays in page memory. API requests require
+the matching Host, Origin, bearer code and JSON shape. A fresh revision
+rejects stale tabs. One turn runs at a time. The page consumes newline-delimited
+JSON, renders only text, and separates interpretation from tool evidence.
+A restrictive content security policy blocks embedded and external resources.
+
+[investigation.mjs](../src/investigation.mjs) lists on the first question,
+retains one inventory, hash cache, set of tools and OpenWorker session,
+and keeps tool results in their native conversation roles. Listing failures
+after a page retain partial data. Requests are bounded at the AWS transport
+and at a private authenticated loopback [provider adapter](../src/provider.mjs).
+The adapter reserves budget before forwarding to a fixed provider endpoint,
+rejects redirects and buffers bounded responses. The real provider key is
+added only to the upstream authentication header. No model credentials or
+object bytes are included in the browser protocol. Screening covers known
+credentials and common secret patterns. It cannot identify arbitrary secrets
+hidden in user text or filenames.
+
+The server writes owner-only logs/web-*.jsonl with operation names, counters,
+outcomes and fixed error codes. No web report is written. State and scratch
+share a private temporary directory. Reset, explicit end, terminal failure
+and orderly shutdown remove it. Page exit requests end on a best-effort
+basis. Stop the server to finish reliably. A forced kill may leave a
+storage-chat-* directory in the OS temporary area. Treat it as sensitive.

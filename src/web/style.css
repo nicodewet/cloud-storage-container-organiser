@@ -1,0 +1,18 @@
+body { background:#f5f7f5; color:#193537; font:16px/1.55 system-ui; margin:0 }
+main { max-width:48rem; margin:auto; padding:1.3rem; overflow-wrap:anywhere }
+header,form div { display:flex; align-items:center; gap:.8rem }
+header { border-bottom:1px solid #ccd9d5; padding-bottom:1rem }
+small { background:#d6ede6; color:#17594d; padding:.2rem .6rem; border-radius:1rem }
+h1 { font-size:1.35rem; margin-top:2rem }
+button,input { padding:.75rem; border-radius:.5rem; border:1px solid #96afaa; font:inherit }
+input { min-width:0; flex:1 }
+button { background:#126459; color:white; cursor:pointer }
+button:disabled { opacity:.6 }
+#reset { float:right; font-size:.85rem; margin:.3rem 0 .6rem .8rem }
+summary { cursor:pointer; color:#115f58 }
+pre,article p { white-space:pre-wrap; margin: .4rem 0 }
+article div,details { padding:1rem; background:white; border-radius:.6rem; margin:.65rem 0 }
+article div { border-left:4px solid #449784 }
+strong,label { font-size:.86rem }
+#ask,[role=status] { background:#f5f7f5; padding:.7rem 0 }
+[role=status] { position:sticky; bottom:0; min-height:1.6rem; margin:0; color:#87461a }

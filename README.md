@@ -13,7 +13,32 @@ system-generated files.
 2. [Configure the scope and review privacy and limits](docs/CONFIGURATION.md).
 3. [Set up or check the read-only IAM role](docs/AWS-SETUP.md).
 
-## Usage
+## Local conversation
+
+After [configuration](docs/CONFIGURATION.md#web-session), run
+
+```bash
+npm run web
+```
+
+Open the printed 127.0.0.1 address in a modern browser and enter the private
+code from the same terminal. Check the displayed bucket, prefix and provider
+before asking a question. Questions, relevant history, names, paths and
+metadata may go to that provider. Never enter secrets. Use only `scan` for
+confidential names. AWS and provider charges can apply from the first question.
+
+Ask “How many objects are under photos/?” using a folder relative to your
+prefix. Follow up with “How large is it?” Expand the tool evidence to check
+the answer and **Session usage and limits** to see cumulative reservations.
+Only matching SHA-256 sets establish verified duplicates. Read warnings
+before interpreting counts.
+
+**New conversation** clears history, inventory and budgets. Connecting
+from another tab also replaces the conversation. Stop with Ctrl+C before
+changing scope in `.env` and restarting. External provider behaviour still
+awaits [live verification](specs/DELIVERY.md).
+
+## CLI usage
 
 | Command | Model | Object downloads | Report |
 | --- | --- | --- | --- |

@@ -1,0 +1,213 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, statSync } from 'node:fs';
+import { fixture, credentials, folder, overview, verify, content, key } from './fixture.mjs';
+
+test('conversation retains evidence, isolates reset and keeps secrets local', async t => {
+  const f = await fixture(t, { calls: [folder, null, overview], reply: 'One object · list_folder' });
+  assert.equal(f.address.address, '127.0.0.1');
+  const info = await f.reset();
+  assert.equal(info.scope, 's3://demo-bucket/team/');
+  assert.equal(f.bodies.length, 0);
+  const first = await f.ask('MARKER count photos');
+  assert.match(first, /One object/, first);
+  assert.match(first, /"objects":1/);
+  assert.match(f.bodies[1], /photos/);
+  const next = await f.ask('How large is it?');
+  assert.match(next, /Measured inventory/);
+  assert.match(f.bodies[2], /MARKER/);
+  assert.match(f.bodies[2], /list_folder/);
+  assert.equal(f.requests.length, 1);
+  assert.ok(f.auth.every(a => a === 'Bearer ' + key));
+  assert.equal((await f.reset()).scope, info.scope);
+  assert.deepEqual(readdirSync(f.dir), ['audit']);
+  assert.equal((await f.post('/ask', { revision: info.revision, question: 'old' })).status, 400);
+  await f.ask('fresh');
+  assert.doesNotMatch(f.bodies.at(-1), /MARKER/);
+  for (const secret of [content, key, ...Object.values(credentials)])
+    assert.ok(![first, next, f.audit(), ...f.bodies].join('').includes(secret));
+});
+
+test('verification, inference, uncertainty and reuse', async t => {
+  const f = await fixture(t, { calls: [['storage__suspected_duplicate_folders', {}], verify, null, verify] });
+  await f.reset();
+  const answer = await f.ask('Check copies');
+  assert.match(answer, /Inference/);
+  assert.match(answer, /verified_duplicates/);
+  assert.match(answer, /"unverifiedFiles":1/);
+  assert.match(answer, /object reads unverified/);
+  await f.ask('Repeat');
+  assert.equal(f.requests.filter(p => p.includes('photos')).length, 1);
+  assert.ok(!f.bodies.join('').includes(content));
+  assert.match(f.audit(), /verified_duplicates/);
+});
+
+test('reject direct requests, invalid arguments and unregistered tools', async t => {
+  const f = await fixture(t, { calls: [['storage__list_folder', { path: '../' }], ['bash', {}]] });
+  const { revision } = await f.reset();
+  for (const headers of [{ origin: 'http://bad' }, { authorization: '' }])
+    assert.equal((await f.post('/new', {}, headers)).status, 403);
+  for (const data of [{ question: '' }, { question: 1 }, { question: key }, { question: 'x', limits: {} }])
+    assert.equal((await f.post('/ask', { revision, ...data })).status, 400);
+  assert.equal((await fetch(f.origin + '/audit')).status, 403);
+  assert.equal(f.requests.length, 0);
+  assert.match(await f.ask('bad path'), /invalid_arguments/);
+  assert.equal(f.requests.length, 1);
+  assert.match(f.audit(), /request_denied/);
+  assert.equal(statSync(f.log).mode & 0o077, 0);
+});
+
+test('changing scope and restarting each get fresh state', async t => {
+  for (const prefix of ['team/', 'other/', 'other/']) {
+    const f = await fixture(t, { prefix });
+    assert.equal((await f.reset()).scope, 's3://demo-bucket/' + prefix);
+    assert.doesNotMatch(await f.ask('fresh'), /MARKER/);
+    assert.doesNotMatch(f.bodies[0], /MARKER/);
+    await f.ask('MARKER');
+    assert.match(f.bodies[1], /MARKER/);
+    await f.shutdown();
+    assert.deepEqual(readdirSync(f.dir), ['audit']);
+  }
+});
+
+test('provider failure is sanitised and charged, and terminal failure stops further work', async t => {
+  const f = await fixture(t, { calls: [null, 'fail'] });
+  await f.reset();
+  await f.ask('start');
+  const failure = await f.ask('again');
+  assert.match(failure, /provider failed/);
+  assert.match(failure, /"modelCalls":2/);
+  assert.doesNotMatch(failure + f.audit(), /CANARY/);
+  assert.match(await f.ask('retry'), /incomplete/);
+  assert.equal(f.bodies.length, 2);
+});
+
+for (const [limit, value, reason] of [
+  ['maxModelCalls', 1, 'model call limit'],
+  ['maxOutputTokens', 1536, 'output token limit'],
+  ['maxInputTokens', 9000, 'input token limit'],
+  ['transferBytes', 4600000, 'transfer limit'],
+]) test('cumulative ' + limit, async t => {
+  const f = await fixture(t, { budgets: { [limit]: value } });
+  await f.reset();
+  assert.match(await f.ask('first'), /Three folders/);
+  let result = await f.ask('second');
+  if (limit === 'maxOutputTokens' && result.includes('Three folders')) {
+    assert.match(result, /"outputReserved":1536/);
+    result = await f.ask('remaining');
+  }
+  assert.ok(result.includes(reason), result);
+  const attempts = f.bodies.length;
+  assert.match(await f.ask('third'), /incomplete/);
+  assert.equal(f.bodies.length, attempts);
+  assert.match(f.audit(), /incomplete/);
+});
+
+test('failed retries consume AWS and download allowances across turns', async t => {
+  const f = await fixture(t, { calls: [verify, null, verify], retry: true,
+    budgets: { maxS3Requests: 3, maxDownloadBytes: 2 * content.length } });
+  await f.reset();
+  assert.match(await f.ask('verify'), /unverifiedFiles/);
+  const next = await f.ask('verify again');
+  assert.match(next, /download_budget_exhausted/);
+  assert.match(next, /"downloadedBytes":24/);
+  assert.equal(f.requests.length, 3);
+});
+
+test('tool failures count and oversized results are visible', async t => {
+  const f = await fixture(t, { calls: [folder, null, folder], budgets: { maxToolCalls: 1, maxToolResultChars: 30 } });
+  await f.reset();
+  assert.match(await f.ask('count'), /result too large/);
+  assert.match(await f.ask('again'), /tool call budget exhausted/);
+  assert.match(f.audit(), /tool_call_budget_exhausted/);
+});
+
+for (const [limit, reason] of [
+  ['metadataBytes', 'inventory limit'], ['maxObjects', 'inventory limit'],
+  ['stateBytes', 'temporary storage limit'], ['contextBytes', 'payload limit'],
+  ['executionMs', 'execution time limit'],
+]) test('visible loss of coverage for ' + limit, async t => {
+  const f = await fixture(t, { budgets: { [limit]: 1 }, wait: 20 });
+  await f.reset();
+  const result = await f.ask('count');
+  assert.ok(result.includes(reason), result);
+  assert.match(f.audit(), /incomplete/);
+});
+
+test('Host is checked even for loopback connections', async t => {
+  const f = await fixture(t);
+  const { request } = await import('node:http');
+  const status = await new Promise((resolve, reject) => {
+    request(f.origin + '/new', { method: 'POST', headers: {
+      host: 'untrusted.invalid', origin: f.origin, authorization: 'Bearer ' + f.code, 'content-type': 'application/json',
+    } }, res => resolve(res.statusCode)).on('error', reject).end('{}');
+  });
+  assert.equal(status, 403);
+  assert.equal(f.requests.length, 0);
+});
+
+test('disconnect cancels work and removes session data', async t => {
+  const f = await fixture(t, { wait: 200 });
+  const { revision } = await f.reset();
+  const response = await f.post('/ask', { revision, question: 'start' });
+  await response.body.cancel();
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.equal(f.bodies.length, 0);
+  assert.match(f.audit(), /connection_closed/);
+  assert.deepEqual(readdirSync(f.dir), ['audit']);
+});
+
+test('web STS uses only the guarded transport and shares the request budget', async t => {
+  const f = await fixture(t, { sts: true, calls: [verify], budgets: { maxS3Requests: 2 } });
+  await f.reset();
+  const result = await f.ask('check');
+  assert.match(result, /s3_request_budget_exhausted/);
+  assert.match(result, /"s3Requests":2/);
+  assert.equal(f.requests.length, 2);
+  assert.doesNotMatch(f.audit() + result + f.bodies.join(), /TEMPACCESSKEY|TEMPSECRET|TEMPTOKEN/);
+});
+
+for (const api of ['responses', 'anthropic']) test(api + ' uses fixed endpoint and auth only', async t => {
+  const f = await fixture(t, { api });
+  const localFetch = globalThis.fetch;
+  const attempts = [];
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    if (url.startsWith(f.origin)) return localFetch(url, init);
+    attempts.push({ url, ...init });
+    return new Response(key, { status: 400 });
+  });
+  await f.reset();
+  const result = await f.ask('question');
+  assert.equal(attempts.length, 1, result);
+  const [{ url, headers, body, redirect }] = attempts;
+  assert.equal(redirect, 'error');
+  assert.equal(url, api === 'responses' ? 'https://api.openai.com/v1/responses' : 'https://api.anthropic.com/v1/messages');
+  if (api === 'responses') assert.equal(headers.authorization, 'Bearer ' + key);
+  else assert.equal(headers['x-api-key'], key);
+  assert.match(body, /question/);
+  assert.ok(!(body + result + f.audit()).includes(key));
+});
+
+test('ending a conversation removes both state and scratch and revokes its revision', async t => {
+  const f = await fixture(t);
+  const { revision } = await f.reset();
+  await f.ask('MARKER');
+  const state = readdirSync(f.dir).find(name => name.startsWith('storage-chat-'));
+  assert.equal(statSync(f.dir + '/' + state).mode & 0o077, 0);
+  assert.equal((await f.post('/end', { revision })).status, 204);
+  assert.deepEqual(readdirSync(f.dir), ['audit']);
+  assert.equal((await f.post('/ask', { revision, question: 'again' })).status, 400);
+  assert.doesNotMatch(f.audit(), /MARKER/);
+});
+
+test('elapsed time is cumulative and stops a tool before further reads', async t => {
+  let ms = 0;
+  const f = await fixture(t, { calls: [null, verify], budgets: { executionMs: 10000 },
+    now: () => ms, onRequest: () => { ms += 6000; } });
+  await f.reset();
+  assert.match(await f.ask('start'), /"executionMs":6000/);
+  assert.match(await f.ask('check'), /time limit/);
+  assert.match(await f.ask('again'), /incomplete/);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.bodies.length, 2);
+});
