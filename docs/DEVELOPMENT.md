@@ -1,0 +1,49 @@
+# Development
+
+## Install and test
+
+Use Node.js 20.6 or later and npm. Node 20 works with the pinned AWS SDK. Its compatibility warning says SDK versions published after the first week of January 2027 will require Node 22 or later.
+
+From the project root, run
+
+```bash
+npm install
+npm test
+```
+
+The tests in `test/guardrails.test.mjs` use the real SDK and harness with test doubles and local servers. They need permission to listen on `127.0.0.1`. They require neither AWS access nor a live model. For a live scan, follow [Configuration](CONFIGURATION.md).
+
+## OpenWorker Harness Builder
+
+For assisted development, install Claude Code or Codex and use the matching project skill. Neither CLI is required to run the assessor. Run the install command from the project root, or use the update command for an existing copy. Start a fresh session after either operation.
+
+### Claude Code
+
+```bash
+# Install
+npx @openworkerai/openworker-harness-builder --agent claude --project .
+# Update
+npx @openworkerai/openworker-harness-builder@latest --agent claude --project .
+# Start a session
+claude
+```
+
+Claude Code loads `.claude/skills/openworker-harness-builder/`. Invoke `/openworker-harness-builder`.
+
+### Codex
+
+```bash
+# Install
+npx @openworkerai/openworker-harness-builder --agent codex --project .
+# Update
+npx @openworkerai/openworker-harness-builder@latest --agent codex --project .
+# Start a session
+codex
+```
+
+Codex loads `.agents/skills/openworker-harness-builder/`. Invoke `$openworker-harness-builder`.
+
+## References
+
+- [OpenWorker](https://github.com/andrewyng/openworker)
+- [Agent Harness Engineering – DeepLearning.AI](https://www.deeplearning.ai/courses/agent-harness-engineering)
