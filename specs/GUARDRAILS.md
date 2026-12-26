@@ -97,7 +97,10 @@ a mandatory guardrail cannot be established.
 ## 6. Privacy and Confidentiality
 
 - GR-034: Credentials, API keys, tokens and other secrets
-  must never be transmitted to model providers.
+  must never be included in model prompts, conversational
+  context or tool responses. Model provider credentials
+  may only be transmitted to their intended provider
+  through the authorised authentication mechanism.
 - GR-035: Raw file contents must not be transmitted to
   model providers without explicit human authorisation.
 - GR-036: Sensitive metadata transmitted to model providers
