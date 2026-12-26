@@ -1,25 +1,48 @@
 # Cloud Storage Container Organiser
 
-The goal is to investigate an existing S3 bucket and create a new, logically organised S3 repository containing everything worth preserving, without unnecessary duplicates or redundant system-generated files. **The source bucket must remain unchanged.**
+The goal is to investigate an existing S3 bucket and create
+a new, logically organised S3 repository containing everything
+worth preserving, without unnecessary duplicates or redundant
+system-generated files.
 
-## Current milestone
+**The source bucket must remain unchanged.**
 
-The local CLI assesses one bucket or prefix and writes a Markdown report. It makes no changes in S3. Evidence-based reorganisation planning, preservation decisions and creation of the destination repository are future work.
+## Getting Started
+
+1. [Install dependencies and run the tests](docs/DEVELOPMENT.md).
+2. [Configure the scope and review privacy and limits](docs/CONFIGURATION.md).
+3. [Set up or check the read-only IAM role](docs/AWS-SETUP.md).
+
+## Usage
 
 | Command | Model | Object downloads | Report |
 | --- | --- | --- | --- |
 | `npm run scan` | None | None | Measured facts and suspected duplicate counts |
 | `npm run assess` | Anthropic or OpenAI | Selected duplicate checks only | Measured facts, verification results and a separate model assessment |
 
-## Getting started
+Run `npm run scan` and review the report before optionally
+running `npm run assess`.
 
-1. [Install dependencies and run the tests](docs/DEVELOPMENT.md).
-2. [Configure the scope and review privacy and limits](docs/CONFIGURATION.md). Use only `scan` if names are confidential.
-3. [Set up or check the read-only IAM role](docs/AWS-SETUP.md).
-4. Run `npm run scan` and review the report before optionally running `npm run assess`.
+Use only `scan` if file and folder names are confidential.
 
-See [Architecture](docs/ARCHITECTURE.md) for how the CLI measures storage, checks duplicates and enforces read-only access.
+See [Architecture](docs/ARCHITECTURE.md) for details of
+the current implementation.
 
-## Specifications
+## Specification-Driven Development
 
-Product requirements and future capabilities belong in [specs/](specs/). Each feature uses `specs/NNN-feature-name/spec.md`. The technical guides describe the current implementation.
+This project follows specification-driven development.
+
+Product requirements, feature specifications and mandatory
+security guardrails are maintained in version control.
+
+- [Product Specification](specs/PRODUCT.md)
+- [Security Guardrails](specs/GUARDRAILS.md)
+- [Delivery Status](specs/DELIVERY.md)
+- [Coding Agent Instructions](AGENTS.md)
+
+Individual feature specifications follow the convention:
+
+`specs/NNN-feature-name/spec.md`
+
+Specifications describe required behaviour. Technical
+documentation describes the current implementation.
