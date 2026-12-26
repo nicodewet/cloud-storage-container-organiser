@@ -17,9 +17,9 @@ At `ae27980`, application code and tests are unchanged since `5daabc7`. On 2026-
 
 The in-memory inventory stops at 50,000 current objects. Separate prefix scans cannot reconcile across runs. S3 archival storage classes and missing decryption permissions can prevent reads. Archive files are opaque objects. See [operational limits](../docs/CONFIGURATION.md) and [architecture](../docs/ARCHITECTURE.md). No preservation plan, approval, destination writer or migration verifier exists.
 
-## Proposed roadmap
+## Approved roadmap
 
-Identifiers are stable. Only SPEC-001 has a feature specification. Later rows are proposed increments, all outstanding. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
+Identifiers are stable. Only SPEC-001 has a feature specification. Later features are approved for the roadmap and await individual specifications. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
 
 | ID | Outcome | Depends on |
 | --- | --- | --- |
@@ -38,11 +38,14 @@ Identifiers are stable. Only SPEC-001 has a feature specification. Later rows ar
 
 Format extensions feed the same inventory and downstream checks. Unsupported archives remain explicit blockers to completion. Never copy them intact. Migration remains incomplete until SPEC-012 verifies the result.
 
-## SPEC-001 review for human decision
+## SPEC-001 review resolution
 
-The narrow read-only scope fits the product. The blanket security reference omits the explicit guardrail IDs required by governance. Before implementation, review these proposed clarifications.
+The approved refinements are incorporated in [SPEC-001](001-local-web-application/spec.md).
+They cover session scope, evidence reuse, cumulative limits, browser and
+backend controls, privacy and auditability. GR-034 now distinguishes authorised
+provider authentication from disclosure in model context. Existing problem
+flags remain available. Cloud deployment is outside initial scope.
 
-- **Scope and context.** Reference the existing inventory, harness and tools as dependencies. Define session lifetime, scope isolation and follow-up evidence reuse (FR-004–007). Distinguish measured facts, verified findings, inferences and gaps. Clarify that existing problem flags remain available while new exclusion classification is deferred. Cloud deployment is outside initial product scope despite the blanket promise of later delivery.
-- **Backend and browser.** Map SEC-001–004 to GR-001–006, GR-014–033 and GR-113–120. Add negative tests for unauthorised local clients, cross-site requests, DNS rebinding, invalid inputs, unsafe rendering and direct endpoint bypass. Preserve duplicate evidence distinctions (GR-054–058).
-- **Privacy and limits.** Reference GR-034–041, GR-103–105, GR-107, GR-109–112, GR-121–122 and GR-126–129. Specify provider disclosure, metadata minimisation, protected session state, redacted errors and audits, bounded multi-turn usage and observable incomplete results. Clarify GR-034's absolute secret prohibition against the provider authentication required for a live response. Do not assume an exception.
-- **Acceptance evidence.** Under GR-130–131 and GR-134–136, give criteria stable IDs and test context, responsiveness and failure paths with local fixtures. Track the genuine LLM response criterion separately. A scripted provider cannot satisfy it.
+The specification review is resolved. Implementation and verification remain
+outstanding. Track automated checks (AC-001–AC-017), documentation and regression
+evidence (AC-018–AC-019) and live model verification (AC-020) separately.
