@@ -98,17 +98,37 @@ export async function startWeb(options) {
   return { origin, code, shutdown, address: server.address() };
 }
 
+export function profileSource(profile, { credentialsFile, configFile }) {
+  // Select one complete source. Never combine credentials across files.
+  const file = credentialsFile[profile] ?? configFile[profile];
+  return { accessKeyId: file?.aws_access_key_id, secretAccessKey: file?.aws_secret_access_key,
+    sessionToken: file?.aws_session_token };
+}
+
+function cannotStart(message) {
+  console.error('Cannot start. ' + message);
+  process.exitCode = 1;
+}
+
 async function main() {
   process.umask(0o077);
-  const scope = loadConfig();
-  const { provider, model } = loadModelConfig();
+  let scope, modelConfig;
+  // These validators emit fixed messages containing variable names only.
+  try {
+    scope = loadConfig();
+    modelConfig = loadModelConfig();
+  } catch (error) {
+    return cannotStart(error.message);
+  }
+  const { provider, model } = modelConfig;
   // Resolve locally so credential discovery cannot make unmetered AWS calls.
   const profile = process.env.AWS_PROFILE;
-  const file = profile && (await loadSharedConfigFiles()).credentialsFile[profile];
-  const source = profile ? { accessKeyId: file?.aws_access_key_id, secretAccessKey: file?.aws_secret_access_key,
-    sessionToken: file?.aws_session_token } : { accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+  const source = profile ? profileSource(profile, await loadSharedConfigFiles()) :
+    { accessKeyId: process.env.AWS_ACCESS_KEY_ID,
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY, sessionToken: process.env.AWS_SESSION_TOKEN };
-  if (!source.accessKeyId || !source.secretAccessKey) throw new Error();
+  if (!source.accessKeyId || !source.secretAccessKey)
+    return cannotStart(profile ? 'Check AWS_PROFILE for resolved keys in the AWS credentials or config file.'
+      : 'Set AWS_PROFILE or provide AWS credentials in the launching shell.');
   const audit = createAudit('logs/web-' + randomUUID() + '.jsonl');
   audit('web_start', { limits: WEB_LIMITS });
   const app = await startWeb({ scope, provider, model, key: process.env[provider.credentials.apiKeyEnv], source, audit });

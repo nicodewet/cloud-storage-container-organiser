@@ -5,10 +5,16 @@ The local conversation is implemented. Live external model qualification
 (AC-020) remains outstanding. [Product requirements](PRODUCT.md) and
 [mandatory guardrails](GUARDRAILS.md) continue to apply.
 
+## Provider default on 2026-12-27
+
+Assess and web default to OpenAI when `MODEL_API` is unset. Explicit
+Anthropic selection remains supported. `npm test` passed 40/40, including
+the new provider selection regression.
+
 ## Verification on 2026-12-26
 
-Node 20.20.2 on macOS. `npm test` passed **38/38**, including all 15
-[regressions](../test/guardrails.test.mjs) and 23 [web checks](../test/web.test.mjs).
+Node 20.20.2 on macOS. `npm test` passed **39/39**, including all 15
+[regressions](../test/guardrails.test.mjs) and 24 [web checks](../test/web.test.mjs).
 The separate [Firefox check](../test/browser.mjs) passed **1/1** using
 headless Firefox 162 and Puppeteer Core 24.31.0. The tests use synthetic
 objects, mocked AWS, the real OpenWorker SDK and native runtime, and a
@@ -41,7 +47,7 @@ scripted local model. See [reproduction instructions](../docs/DEVELOPMENT.md#loc
 
 - No live AWS, external model, IAM changes or migrations. Scripted replies
   cannot establish model accuracy, tool selection quality or live API compatibility.
-- One local conversation at a time. Web credential sources must resolve locally.
+- One local conversation at a time. Web credentials must resolve locally. Startup now checks both shared AWS files and reports missing model settings by name.
   See [configuration](../docs/CONFIGURATION.md#web-session) for cumulative
   reservations, workload bounds and temporary storage polling. These tests do
   not establish hard OS quotas or exact provider billing. Forced termination

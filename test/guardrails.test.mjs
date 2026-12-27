@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { S3Client, DeleteObjectCommand, PutObjectCommand, CopyObjectCommand, GetObjectAclCommand, ListBucketsCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
-import { LIMITS, loadConfig } from '../src/config.mjs';
+import { LIMITS, loadConfig, loadModelConfig } from '../src/config.mjs';
 import { ReadOnlyBucket, accessPolicy, assertAllowedRequest } from '../src/s3.mjs';
 import { createTools } from '../src/tools.mjs';
 import { createAudit } from '../src/audit.mjs';
@@ -231,4 +231,13 @@ test('real harness: model-call and input-token budgets stop a looping model', { 
   assert.notEqual(tokens.result.status, 'completed'); // 'cancelled' or 'failed', depending on where the cancel lands
   assert.ok(tokens.log.some(e => e.event === 'input_token_budget_exhausted'));
   assert.ok(tokens.bodies.length >= 3 && tokens.bodies.length <= 5, `model calls: ${tokens.bodies.length}`);
+});
+
+test('model configuration defaults to OpenAI and respects explicit Anthropic selection', () => {
+  const env = { MODEL_ID: 'fixture', ANTHROPIC_API_KEY: 'dummy' };
+  assert.throws(() => loadModelConfig(env), /Missing OPENAI_API_KEY/);
+  const { provider } = loadModelConfig({ ...env, OPENAI_API_KEY: 'dummy' });
+  assert.equal(provider.api, 'responses');
+  assert.equal(provider.credentials.apiKeyEnv, 'OPENAI_API_KEY');
+  assert.equal(loadModelConfig({ ...env, MODEL_API: 'anthropic' }).provider.api, 'anthropic');
 });

@@ -15,7 +15,7 @@ system-generated files.
 
 ## Local conversation
 
-After [configuration](docs/CONFIGURATION.md#web-session), run
+Set the selected provider key in your shell or private `.env` file. After [configuration](docs/CONFIGURATION.md#web-session), run
 
 ```bash
 npm run web

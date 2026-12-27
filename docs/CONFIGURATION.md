@@ -15,7 +15,7 @@ Edit `.env`. The CLI and web server load it with Node's `--env-file` flag. Exist
 | `AWS_REGION` | Bucket region |
 | `AWS_PROFILE` | Existing local profile for assuming the role. The SDK resolves credentials if omitted |
 | `ASSESSOR_ROLE_ARN` | Read role ARN, e.g. `arn:aws:iam::123456789012:role/storage-assessor` |
-| `MODEL_API` | For assess and web, `anthropic` (default) or `openai` |
+| `MODEL_API` | For assess and web, `openai` (default when unset) or `anthropic` |
 | `MODEL_ID` | For assess and web, a model available to your provider account |
 | `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` | For assess and web, supply the key for the selected provider |
 
@@ -52,7 +52,7 @@ The CLI prints the report and audit paths after writing the report. Check the me
 ## Web session
 
 Use the same scope, read role and model settings as for assessment. For the
-web server, use an existing credentials-file profile with resolved AWS keys
+web server, use an existing profile in the shared AWS credentials or config file (credentials file takes precedence) with resolved AWS keys
 or leave AWS_PROFILE empty and supply AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
 and any AWS_SESSION_TOKEN in the launching shell. Prefer short-lived source
 credentials. Do not put AWS keys in the project. Interactive SSO, role chains

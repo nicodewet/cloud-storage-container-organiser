@@ -32,7 +32,7 @@ export function loadConfig(env = process.env) {
 }
 
 export function loadModelConfig(env = process.env) {
-  const api = env.MODEL_API ?? 'anthropic';
+  const api = env.MODEL_API ?? 'openai';
   if (!['anthropic', 'openai'].includes(api)) throw new Error('MODEL_API must be "anthropic" or "openai".');
   const apiKeyEnv = api === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY';
   if (!env[apiKeyEnv]) throw new Error(`Missing ${apiKeyEnv}. Use "npm run scan" to run without a model.`);

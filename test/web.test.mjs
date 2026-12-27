@@ -211,3 +211,12 @@ test('elapsed time is cumulative and stops a tool before further reads', async t
   assert.equal(f.requests.length, 2);
   assert.equal(f.bodies.length, 2);
 });
+
+test('web startup accepts config profiles and never mixes AWS credential sources', async () => {
+  const { profileSource } = await import('../src/web.mjs');
+  const configFile = { demo: { aws_access_key_id: 'id', aws_secret_access_key: 'secret', aws_session_token: 'temporary' } };
+  assert.deepEqual(profileSource('demo', { configFile, credentialsFile: {} }),
+    { accessKeyId: 'id', secretAccessKey: 'secret', sessionToken: 'temporary' });
+  const credentialsFile = { demo: { aws_access_key_id: 'other' } };
+  assert.equal(profileSource('demo', { configFile, credentialsFile }).secretAccessKey, undefined);
+});
