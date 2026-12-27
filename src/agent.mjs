@@ -15,7 +15,7 @@ export async function openAgent({ tools, stateDir, provider, model, limits, inst
     await harness.setModelProvider(provider);
     await harness.registerTools({ namespace: 'storage', tools });
     const agent = harness.createAgent({
-      name: instructions === INSTRUCTIONS ? 'storage-assessor-v1' : 'storage-chat-v1',
+      name: instructions === INSTRUCTIONS ? 'storage-assessor-v2' : 'storage-chat-v2',
       instructions,
       defaultModel: { provider: provider.name, name: model },
       tools: Object.keys(tools).map(name => `storage.${name}`),

@@ -1,7 +1,7 @@
 // The agent's entire world. Every tool reads the local inventory except
 // verify_duplicates, which takes a group ID, so the model can never name an S3 key.
 import { GuardrailError } from './s3.mjs';
-import { clean, listFolder, organisationalProblems, overview, suspectedDuplicateFolders, suspectedDuplicates } from './analysis.mjs';
+import { clean, extensionTotals, listFolder, organisationalProblems, overview, suspectedDuplicateFolders, suspectedDuplicates } from './analysis.mjs';
 
 const ARCHIVED = new Set(['GLACIER', 'DEEP_ARCHIVE']);
 const schema = (properties = {}) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
@@ -47,8 +47,10 @@ export function createTools({ inventory, bucket, prefix, limits, audit, sensitiv
 
   const tools = {
     storage_overview: {
-      description: 'Totals, top-level folders, file types, storage classes, ages and largest files.',
-      inputSchema: schema(), execute: () => overview(inventory, prefix),
+      description: 'For counts and sizes of one file type, pass extension without a dot (e.g. zip). Omit for overall totals, folders, top file types, storage classes, ages and largest files.',
+      inputSchema: { ...schema(), properties: { extension: { type: 'string', pattern: '^[A-Za-z0-9]{1,10}$' } } },
+      execute: ({ extension }) => extension
+        ? extensionTotals(inventory, extension.toLowerCase()) : overview(inventory, prefix),
     },
     list_folder: {
       description: 'Contents of one folder from the inventory. Path is relative to the assessed scope; use "" for its root.',
@@ -101,9 +103,11 @@ export function createTools({ inventory, bucket, prefix, limits, audit, sensitiv
       let result;
       try {
         if (calls > limits.maxToolCalls) throw new GuardrailError('tool_call_budget_exhausted');
-        const fields = tool.inputSchema.required;
+        const { required, properties } = tool.inputSchema;
         if (!args || Array.isArray(args) || typeof args !== 'object' ||
-            Object.keys(args).length !== fields.length || fields.some(k => !Object.hasOwn(args, k)) ||
+            Object.keys(args).some(k => !Object.hasOwn(properties, k)) || required.some(k => !Object.hasOwn(args, k)) ||
+            (name === 'storage_overview' && Object.hasOwn(args, 'extension') &&
+              (typeof args.extension !== 'string' || !/^[A-Za-z0-9]{1,10}$/.test(args.extension))) ||
             sensitive(JSON.stringify(args)) ||
             (name === 'list_folder' && (typeof args.path !== 'string' || args.path.length > 1024 ||
               /(^\/|(?:^|\/)\.{1,2}(?:\/|$)|[\\\p{C}])/u.test(args.path))) ||

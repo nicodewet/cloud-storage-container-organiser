@@ -220,3 +220,114 @@ test('web startup accepts config profiles and never mixes AWS credential sources
   const credentialsFile = { demo: { aws_access_key_id: 'other' } };
   assert.equal(profileSource('demo', { configFile, credentialsFile }).secretAccessKey, undefined);
 });
+
+function mockResponses(t, f, respond) {
+  const local = globalThis.fetch;
+  const bodies = [];
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    if (url.startsWith(f.origin)) return local(url, init);
+    assert.equal(url, 'https://api.openai.com/v1/responses');
+    bodies.push(JSON.parse(init.body));
+    const events = respond(bodies.length);
+    return new Response(events.map(event =>
+      'event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n').join(''),
+    { headers: { 'content-type': 'text/event-stream' } });
+  });
+  return bodies;
+}
+
+function completedItem(item, deltas) {
+  const response = { id: 'resp_' + item.id, object: 'response', model: 'fixture' };
+  return [
+    { type: 'response.created', response: { ...response, status: 'in_progress', output: [] } },
+    { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress',
+      ...(item.type === 'message' ? { content: [] } : { arguments: '' }) } },
+    ...deltas.map(delta => ({ output_index: 0, item_id: item.id, ...delta })),
+    { type: 'response.output_item.done', output_index: 0, item },
+    { type: 'response.completed', response: { ...response, status: 'completed', output: [item],
+      usage: { input_tokens: 250, output_tokens: 50, total_tokens: 300 } } },
+  ];
+}
+
+test('Responses streams a ZIP tool call and receives measured counts and bytes', async t => {
+  const { syntheticWeb } = await import('./live-web.mjs');
+  const f = await syntheticWeb({ provider: { name: 'openai', api: 'responses' }, model: 'fixture', key, audit() {} });
+  t.after(() => f.shutdown());
+  const args = JSON.stringify({ extension: 'zip' });
+  const text = 'storage_overview measured 2 ZIP files totalling 2.25 MB';
+  const bodies = mockResponses(t, f, n => n === 1 ? completedItem({
+    type: 'function_call', id: 'fc_1', call_id: 'call_1', name: overview[0], arguments: args, status: 'completed',
+  }, [{ type: 'response.function_call_arguments.delta', delta: args },
+    { type: 'response.function_call_arguments.done', arguments: args }]) : completedItem({
+    type: 'message', id: 'msg_1', role: 'assistant', status: 'completed',
+    content: [{ type: 'output_text', text, annotations: [] }],
+  }, [{ type: 'response.output_text.delta', content_index: 0, delta: text },
+    { type: 'response.output_text.done', content_index: 0, text }]));
+  const post = (path, data) => fetch(f.origin + path, { method: 'POST',
+    headers: { origin: f.origin, authorization: 'Bearer ' + f.code, 'content-type': 'application/json' },
+    body: JSON.stringify(data) });
+  const { revision } = await (await post('/new', {})).json();
+  const result = await (await post('/ask', { revision, question: 'How many zip files are there and how big are they in MB?' })).text();
+  assert.equal(bodies[0].stream, true);
+  assert.match(result, /"name":"zip","objects":2,"bytes":2250000/, result);
+  assert.match(result, /"megabytes":2[.]25/);
+  assert.ok(result.includes(text), result);
+  assert.doesNotMatch(bodies[1].input.find(item => item.type === 'function_call_output').output, /a[.]zip/);
+  assert.equal(bodies.length, 2);
+  assert.match(bodies[1].input.find(item => item.type === 'function_call_output').output, /2250000/);
+  assert.match(result, /"s3Requests":1/);
+});
+
+test('Responses output cap stops the turn without leaking provider details', async t => {
+  const f = await fixture(t, { api: 'responses' });
+  const bodies = mockResponses(t, f, () => [
+    { type: 'response.incomplete', response: { id: 'resp_1', status: 'incomplete',
+      incomplete_details: { reason: 'max_output_tokens' }, output: [], metadata: { note: 'RAW-SECRET' } } },
+  ]);
+  await f.reset();
+  const result = await f.ask('count ZIP files');
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].max_output_tokens, 1536);
+  assert.match(result, /output token limit/, result);
+  assert.doesNotMatch(result + f.audit(), /RAW-SECRET/);
+});
+
+test('terminal reasons are distinct and exclude arbitrary provider text', async () => {
+  const { runProblem } = await import('../src/investigation.mjs');
+  assert.equal(runProblem({ status: 'completed', finalOutput: '  ' }), 'agent_returned_no_answer');
+  assert.equal(runProblem({ status: 'failed', limitReached: {} }), 'agent_limit_reached');
+  for (const status of ['cancelled', 'interrupted', 'failed'])
+    assert.equal(runProblem({ status, failure: key, providerError: { category: key } }), 'agent_' + status);
+  assert.equal(runProblem({ status: 'failed', providerError: { category: 'invalid_response' } }), 'provider_invalid_response');
+});
+
+for (const [event, reason] of [
+  [{ type: 'response.failed', response: { error: { code: 'insufficient_quota', message: 'PRIVATE-DETAIL' } } }, 'provider_quota_exhausted'],
+  [{ type: 'error', code: 'server_error', message: 'PRIVATE-DETAIL' }, 'provider_server_error'],
+  [{ type: 'error', error: { code: 'PRIVATE-DETAIL' } }, 'provider_stream_error'],
+]) test('Responses maps streamed failures to ' + reason, async t => {
+  const f = await fixture(t, { api: 'responses' });
+  const bodies = mockResponses(t, f, () => [event]);
+  await f.reset();
+  const result = await f.ask('count ZIP files');
+  assert.equal(bodies.length, 1);
+  assert.ok(result.includes(reason.replaceAll('_', ' ')), result);
+  assert.ok(f.audit().includes(reason));
+  assert.doesNotMatch(result + f.audit(), /PRIVATE-DETAIL/);
+});
+
+for (const [error, reason] of [
+  [{ code: 'insufficient_quota' }, 'provider_quota_exhausted'],
+  [{ type: 'insufficient_quota', code: 'credit_balance_exhausted' }, 'provider_credit_balance_exhausted'],
+  [{ code: 'rate_limit_exceeded' }, 'provider_rate_limit'],
+  [{ code: 'UNTRUSTED' }, 'provider_rate_or_quota_limit'],
+]) test('HTTP 429 reports ' + reason + ' without disclosing provider details', async t => {
+  const f = await fixture(t, { api: 'responses' });
+  const local = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url, init) => url.startsWith(f.origin) ? local(url, init)
+    : Response.json({ error: { ...error, message: 'PRIVATE-DETAIL' } }, { status: 429 }));
+  await f.reset();
+  const result = await f.ask('ZIP count');
+  assert.ok(result.trim().split('\n').map(JSON.parse).some(event => event.reason === reason), result);
+  assert.doesNotMatch(result + f.audit(), /PRIVATE-DETAIL|UNTRUSTED/);
+});

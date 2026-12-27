@@ -20,11 +20,11 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
     await page.type('#question', question);
     await page.click('#ask button');
   };
-  const connect = async app => {
+  const connect = async (app, provider = 'fixture') => {
     await page.goto(app.origin);
     await page.type('#code', app.code);
     await page.click('#login button');
-    await see('fixture may receive');
+    await see(provider + ' may receive');
   };
   await connect(f);
   await see('s3://demo-bucket/team/');
@@ -65,4 +65,25 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
     for (const secret of [key, content, ...Object.values(credentials), 'CANARY-ERROR-SECRET'])
       assert.ok(!rendered.includes(secret));
   }
+
+  const quota = await fixture(t, { api: 'responses' });
+  const localFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    if (url.startsWith('http://127.0.0.1:')) return localFetch(url, init);
+    assert.equal(url, 'https://api.openai.com/v1/responses');
+    const event = { type: 'response.failed', response: { error: { code: 'insufficient_quota', message: 'PRIVATE-DETAIL' } } };
+    return new Response('data: ' + JSON.stringify(event) + '\n\n');
+  });
+  await connect(quota, 'openai');
+  await ask('How many ZIP files?');
+  await see('OpenAI — API quota exhausted');
+  await see('Check the API credit balance and spending limits');
+  await see('ChatGPT billing is separate');
+  await see('select New conversation');
+  await page.waitForSelector('#reset:enabled');
+  assert.ok(await page.$eval('#ask button', button => button.disabled));
+  assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /PRIVATE-DETAIL/);
+  await page.click('#reset');
+  await page.waitForSelector('#question:enabled');
+  assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /quota exhausted/);
 });

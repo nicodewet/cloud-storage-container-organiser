@@ -21,6 +21,19 @@ const labels = {
   storage_overview: 'Measured inventory',
 };
 
+// Never forward free-form SDK failure text or provider messages.
+export function runProblem(result) {
+  if (result.limitReached) return 'agent_limit_reached';
+  if (result.status === 'completed') return result.finalOutput?.trim() ? null : 'agent_returned_no_answer';
+  if (result.status === 'cancelled') return 'agent_cancelled';
+  if (result.status === 'interrupted') return 'agent_interrupted';
+  const category = result.providerError?.category;
+  if (['rate_limit', 'transient', 'transport', 'incomplete_stream', 'invalid_response',
+    'context_overflow', 'truncated', 'authentication', 'configuration', 'safety_blocked'].includes(category))
+    return 'provider_' + category;
+  return 'agent_failed';
+}
+
 export function investigation({ scope, provider, model, key, source, limits, audit, transport, credentials, sensitive, protect, stateRoot = tmpdir(), now = () => performance.now() }) {
   const usage = { modelCalls: 0, inputReserved: 0, outputReserved: 0, transferReserved: 0, executionMs: 0, tools: 0 };
   let agent, relay, dir, controller, emit, deadline, blocked, inventory, tools;
@@ -28,7 +41,7 @@ export function investigation({ scope, provider, model, key, source, limits, aud
   const signal = () => controller.signal;
   const warn = reason => {
     audit('incomplete', { reason });
-    emit({ warning: reason.replaceAll('_', ' ') + ' · results incomplete' });
+    emit({ reason, warning: reason.replaceAll('_', ' ') + ' · results incomplete' });
   };
   function checkState() {
     if (stateSize(dir) + limits.responseBytes + limits.contextBytes >= limits.stateBytes) throw new GuardrailError('temporary_storage_limit');
@@ -142,7 +155,8 @@ Current versions only. Listing is ${inventory.truncated ? 'partial; unlisted obj
       }
       const result = await run.result();
       checkState();
-      if (result.limitReached || result.status !== 'completed' || !result.finalOutput) stop('agent_stopped_or_limit_reached');
+      const problem = runProblem(result);
+      if (problem) stop(problem);
       else if (sensitive(result.finalOutput)) stop('sensitive_response');
       else if (!blocked) emit({ reply: result.finalOutput.split('\n').map(line => clean(line, limits.responseBytes)).join('\n') });
     } catch (error) {

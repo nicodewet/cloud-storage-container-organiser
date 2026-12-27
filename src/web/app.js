@@ -1,5 +1,5 @@
 const $ = selector => document.querySelector(selector);
-let code, revision;
+let code, revision, provider, stopped = false;
 const status = message => $('[role=status]').textContent = message;
 window.addEventListener('pagehide', () => {
   if (revision) request('/end', { revision }).catch(() => {});
@@ -12,13 +12,15 @@ async function request(path, data) {
   return response;
 }
 function busy(value) {
-  for (const field of document.querySelectorAll('button,input')) field.disabled = value;
+  for (const field of document.querySelectorAll('button,input')) field.disabled = value || (stopped && field.form?.id === 'ask');
 }
 async function reset() {
   busy(true);
   try {
     const info = await (await request('/new', {})).json();
     revision = info.revision;
+    provider = info.provider === 'openai' ? 'OpenAI' : info.provider === 'anthropic' ? 'Anthropic' : 'Model provider';
+    stopped = false;
     $('#scope').textContent = info.scope;
     $('#privacy').textContent = info.provider + ' may receive your messages, relevant conversation, names, paths and investigation metadata. File contents stay local. Keep secrets out of questions.';
     $('article').replaceChildren();
@@ -47,9 +49,42 @@ function message(label, text, tag = 'p') {
   $('article').append(box);
   box.scrollIntoView({ block: 'nearest' });
 }
-function display({ progress, warning, evidence, reply, usage }) {
+function providerWarning(reason) {
+  const billing = 'Check the API credit balance and spending limits for the organization that owns your key.' +
+    (provider === 'OpenAI' ? ' ChatGPT billing is separate from OpenAI API billing.' : '');
+  switch (reason) {
+    case 'provider_quota_exhausted':
+      return ['API quota exhausted', billing];
+    case 'provider_credit_balance_exhausted':
+      return ['API credits exhausted', billing];
+    case 'provider_billing_limit':
+      return ['API spending limit reached', billing];
+    case 'provider_rate_or_quota_limit':
+      return ['API request limited', 'The provider did not distinguish a temporary rate limit from a quota issue. Wait before retrying. ' + billing];
+    case 'provider_rate_limit':
+      return ['Temporary API rate limit', 'Wait for the request limit to reset before retrying.'];
+    case 'provider_access_denied':
+      return ['API access denied', 'Check the API key and model permissions. Restart the app after changing settings.'];
+    case 'provider_model_unavailable':
+      return ['Model unavailable', 'Check MODEL_ID and model access for your API project. Restart the app after changing settings.'];
+    case 'provider_output_token_limit':
+      return ['Response length limit reached', 'Ask for a shorter answer or split the question into smaller parts.'];
+    case 'provider_server_error':
+    case 'provider_unavailable':
+      return ['API service error', 'Wait for the provider to recover before retrying.'];
+  }
+}
+
+function display({ progress, warning, reason, evidence, reply, usage }) {
   if (progress) status(progress);
-  if (warning) message('Unknown or incomplete', warning);
+  if (warning) {
+    const help = providerWarning(reason);
+    if (help) {
+      stopped = true;
+      message(provider + ' — ' + help[0], 'The model could not answer. ' + help[1] +
+        '\nOnce resolved, select New conversation and ask again.');
+    } else message('Unknown or incomplete', warning);
+  }
   if (evidence) message(evidence.label + ' · ' + evidence.tool, JSON.stringify(evidence.result, null, 2), 'pre');
   if (reply) message('Agent interpretation · check against tool evidence', reply);
   if (usage) $('#usage').textContent = JSON.stringify(usage, null, 2);
@@ -75,5 +110,5 @@ $('#ask').onsubmit = async event => {
     }
     status(finished ? '' : 'Response interrupted. Results incomplete.');
   } catch { status('Question rejected or disconnected. Check for sensitive text or start a new conversation.'); }
-  finally { busy(false); $('#question').focus({ preventScroll: true }); }
+  finally { busy(false); (stopped ? $('#reset') : $('#question')).focus({ preventScroll: true }); }
 };

@@ -5,6 +5,42 @@ The local conversation is implemented. Live external model qualification
 (AC-020) remains outstanding. [Product requirements](PRODUCT.md) and
 [mandatory guardrails](GUARDRAILS.md) continue to apply.
 
+## Provider messages on 2026-12-27
+
+51 backend tests and the separate Firefox check passed locally. Synthetic
+HTTP 429 responses distinguished credit, quota, rate and unspecified limits.
+Firefox verified that a streamed quota failure displayed OpenAI billing
+guidance, withheld raw error text and disabled questions until reset.
+No additional live provider call was made for these checks.
+
+## Live synthetic check on 2026-12-27
+
+AC-020 remains unverified. The authorised ZIP question listed three
+synthetic objects locally. OpenAI reported insufficient quota on the
+first request, before any agent tool ran. No AWS requests were sent.
+The follow-up was skipped. After API quota is restored, repeat the
+[manual check](../docs/DEVELOPMENT.md#manual-openai-check-ac-020).
+
+## Stream failure diagnostics on 2026-12-27
+
+The latest reported run received a provider failure event before any tool
+ran. The original code was unavailable. Added fixed categories for known
+stream errors and a [synthetic OpenAI check](../docs/DEVELOPMENT.md#manual-openai-check-ac-020).
+All 47 offline tests passed, including the synthetic server with a scripted
+Responses stream and checks for redaction of unknown errors. AC-020 remains open.
+
+## Web investigation checks on 2026-12-27
+
+`npm test` passed 44/44. A synthetic Responses API stream exercised the
+ZIP question through OpenWorker, including a tool call, two matching objects
+(2.25 MB) and the result sent back to the scripted provider. A simulated
+output cap stopped after one request. Tests cover rare extensions, partial
+inventory, invalid filters and sanitised terminal reasons.
+
+The original live stop occurred before any tool call. Its recorded reason
+cannot distinguish a limit from another failure. The live cause remains
+unverified pending a separately authorised synthetic-data run (AC-020).
+
 ## Provider default on 2026-12-27
 
 Assess and web default to OpenAI when `MODEL_API` is unset. Explicit

@@ -241,3 +241,15 @@ test('model configuration defaults to OpenAI and respects explicit Anthropic sel
   assert.equal(provider.credentials.apiKeyEnv, 'OPENAI_API_KEY');
   assert.equal(loadModelConfig({ ...env, MODEL_API: 'anthropic' }).provider.api, 'anthropic');
 });
+
+test('extension lookup covers rare types, flags partial listings and rejects invalid filters', async () => {
+  const objects = Array.from({ length: 16 }, (_, i) => ({ key: 'large.ext' + i, size: 100 }));
+  objects.push({ key: 'small.ZIP', size: 5 });
+  const { tools } = createTools({ inventory: { objects, truncated: true }, prefix: '', limits: LIMITS, audit() {} });
+  const lookup = tools.storage_overview.execute;
+  assert.deepEqual(await lookup({ extension: 'Zip' }),
+    { complete: false, name: 'zip', objects: 1, bytes: 5, megabytes: 0.000005 });
+  assert.equal((await lookup({ extension: 'csv' })).objects, 0);
+  for (const args of [{ extension: '../zip' }, { extension: 1 }, { extension: 'zip', path: 'x' }, { other: 'zip' }])
+    assert.deepEqual(await lookup(args), { error: 'invalid_arguments' });
+});

@@ -62,3 +62,17 @@ This starts the same web server with fixtures, opens the printed-code login
 flow programmatically and exercises a question, follow-up and reset. It
 does not verify a live model. Keep that check separately authorised and use
 synthetic storage only.
+
+### Manual OpenAI check (AC-020)
+
+After separate authorisation, run `node --env-file=.env test/live-web.mjs --live-openai`.
+Open the printed loopback URL and use the private code. Confirm the scope
+is `s3://synthetic-only/demo/`. The server supplies a fixed local listing
+and rejects other storage operations. It uses the configured OpenAI model
+and key. Questions, history and fixture metadata can reach OpenAI and incur
+charges. Do not enter personal data.
+
+Ask “How many zip files are there and how big are they in MB?” Check the
+tool evidence for two files totalling 2,250,000 bytes (2.25 MB). Then ask
+“What percentage of the total storage do they represent?” Expect 75% of
+3,000,000 bytes. Record only redacted results and stop with Ctrl+C.

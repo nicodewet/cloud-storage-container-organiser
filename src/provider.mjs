@@ -15,6 +15,51 @@ export async function boundedBody(stream, limit) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+// Only local labels can enter the audit or UI. Provider messages, codes and
+// parameter names may contain arbitrary data, even on a successful HTTP request.
+const failureReasons = new Map([
+  ['credit_balance_exhausted', 'provider_credit_balance_exhausted'],
+  ['organization_spend_limit_exceeded', 'provider_billing_limit'],
+  ['insufficient_quota', 'provider_quota_exhausted'],
+  ['billing_hard_limit_reached', 'provider_billing_limit'],
+  ['rate_limit_exceeded', 'provider_rate_limit'],
+  ['invalid_api_key', 'provider_access_denied'],
+  ['model_not_found', 'provider_model_unavailable'],
+  ['context_length_exceeded', 'provider_context_limit'],
+  ['invalid_function_parameters', 'provider_rejected_tool_schema'],
+  ['invalid_request_error', 'provider_invalid_request'],
+  ['unsupported_parameter', 'provider_unsupported_parameter'],
+  ['server_error', 'provider_server_error'],
+  ['service_unavailable', 'provider_unavailable'],
+  ['content_filter', 'provider_safety_filter'],
+]);
+
+function failureReason(error) {
+  return failureReasons.get(error?.code) ?? failureReasons.get(error?.type);
+}
+
+// Stop explicit terminal failures before the SDK retries a capped response.
+// Only inspect SSE event types, never match text inside an answer.
+function checkResponsesStream(data) {
+  for (const record of data.split(/\r?\n\r?\n/)) {
+    const payload = record.split(/\r?\n/).filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5)).join('\n');
+    if (!payload) continue;
+    let event;
+    try { event = JSON.parse(payload); } catch { continue; } // SDK handles malformed streams
+    if (event?.type === 'response.incomplete') {
+      const reason = event.response?.incomplete_details?.reason;
+      throw new GuardrailError(reason === 'max_output_tokens' ? 'provider_output_token_limit' : 'provider_response_incomplete');
+    }
+    if (event?.type === 'response.failed' || event?.type === 'error') {
+      const failed = event.type === 'response.failed';
+      const error = failed ? event.response?.error : event.error ?? event;
+      const reason = failureReason(error);
+      throw new GuardrailError(reason ?? (failed ? 'provider_response_failed' : 'provider_stream_error'));
+    }
+  }
+}
+
 export async function openProvider({ provider, key, limits, usage, sensitive, reserve, signal, audit, checkState, fail }) {
   const token = randomBytes(32).toString('hex');
   const anthropic = provider.api === 'anthropic';
@@ -54,11 +99,19 @@ export async function openProvider({ provider, key, limits, usage, sensitive, re
           : { authorization: 'Bearer ' + key }) },
       });
       if (!response.ok) {
-        await response.body?.cancel();
+        if (response.status === 429 || response.status === 400) {
+          const payload = await boundedBody(response.body, limits.responseBytes);
+          let reason;
+          try { reason = failureReason(JSON.parse(payload)?.error); } catch { /* use HTTP status */ }
+          if (reason) throw new GuardrailError(reason);
+        } else await response.body?.cancel();
+        if ([401, 403].includes(response.status)) throw new GuardrailError('provider_access_denied');
+        if (response.status === 429) throw new GuardrailError('provider_rate_or_quota_limit');
         throw new Error();
       }
       const data = await boundedBody(response.body, limits.responseBytes);
       if (sensitive(data)) throw new GuardrailError('sensitive_response');
+      if (provider.api === 'responses') checkResponsesStream(data);
       checkState();
       res.writeHead(200, { 'content-type': 'text/event-stream' }).end(data);
     } catch (error) {

@@ -33,6 +33,13 @@ function extension(key) {
   return match ? match[1].toLowerCase() : '(none)';
 }
 
+// Count all matches, even outside the overview's top 15.
+export function extensionTotals({ objects, truncated }, name) {
+  const matches = objects.filter(o => extension(o.key) === name);
+  const bytes = sum(matches);
+  return { complete: !truncated, name, objects: matches.length, bytes, megabytes: bytes / 1_000_000 };
+}
+
 function ageBucket(modified, now) {
   if (!modified) return 'unknown';
   const days = (now - Date.parse(modified)) / 86_400_000;

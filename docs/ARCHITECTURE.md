@@ -15,7 +15,7 @@ S3 listing → local inventory → measured facts ──────────
 
 | Tool | Result |
 | --- | --- |
-| `storage_overview` | Coverage, totals, usage by top-level folder, extension, storage class and age, and ten largest files |
+| `storage_overview` | Overall coverage, totals, top folders and extensions, storage classes, age and largest files. Optional `extension` returns only coverage and measured totals for that type. |
 | `list_folder` | Up to 30 direct files and 30 subfolders relative to the assessed prefix |
 | `organisational_problems` | Counts and up to five examples per rule |
 | `suspected_duplicates` | Ten file groups per page, largest potential saving first |
@@ -59,6 +59,16 @@ added only to the upstream authentication header. No model credentials or
 object bytes are included in the browser protocol. Screening covers known
 credentials and common secret patterns. It cannot identify arbitrary secrets
 hidden in user text or filenames.
+
+The extension lookup matches the final suffix case-insensitively across all
+listed objects, including types outside the overview's top 15. It accepts
+1–10 ASCII letters or digits without a dot. It reports bytes and decimal MB
+without filenames or downloads. Partial listings set `complete` to false.
+
+The adapter stops explicit Responses API failure and incomplete events before
+the harness retries them. An explicit output cap is reported separately from
+an agent limit. The backend distinguishes interrupted, cancelled, failed and
+empty runs using fixed categories and discards raw failure messages.
 
 The server writes owner-only logs/web-*.jsonl with operation names, counters,
 outcomes and fixed error codes. No web report is written. State and scratch

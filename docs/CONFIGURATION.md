@@ -27,6 +27,16 @@ Follow [AWS setup](AWS-SETUP.md) to create or check the role. Recheck its policy
 - Run `npm run assess` only if you can share file and folder names and other metadata with the model provider. Verification can incur additional request, retrieval and transfer charges. The application streams object contents through a local hash without saving them to disk or sending them to the model.
 - Treat `state/`, `logs/` and `reports/` as sensitive. Git ignores these directories, but they can contain names and paths. Review them before sharing.
 
+## Web provider errors
+
+If the conversation shows **OpenAI — API quota exhausted**, check the
+[API credit balance](https://platform.openai.com/settings/organization/billing/overview)
+and [spending limits](https://platform.openai.com/settings/organization/limits)
+for the organization that owns the API key. ChatGPT billing is separate.
+For a temporary rate limit, wait for the limit to reset. If the provider
+gives no specific cause, the app reports both possibilities. After resolving
+the issue, select **New conversation** and ask again.
+
 ## Per-run limits
 
 [Configuration code](../src/config.mjs) fixes these budgets. They have no environment overrides.
