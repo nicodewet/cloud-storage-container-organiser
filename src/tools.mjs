@@ -8,21 +8,25 @@ const schema = (properties = {}) => ({ type: 'object', properties, required: Obj
 // Only application-defined error codes can enter model context.
 const errorCode = error => error instanceof GuardrailError ? error.code : 'read_failed';
 
-export function createTools({ inventory, bucket, prefix, limits, audit, sensitive = () => false, onResult = () => {}, signal }) {
+export function createTools({ inventory, bucket, prefix, limits, audit, sensitive = () => false, onResult = () => {}, signal, hashes = new Map(), progress, beforeTool, remember }) {
   const groups = suspectedDuplicates(inventory);
   const duplicateFolders = suspectedDuplicateFolders(inventory);
   const verifications = new Map();
-  const hashes = new Map();
+
 
   async function verify(group, signal) {
     const unverified = [];
     for (const object of group.members) {
       signal?.throwIfAborted();
       if (hashes.has(object.key)) continue;
+      progress?.(hashes.size, group.id);
       if (ARCHIVED.has(object.storageClass)) { unverified.push({ key: clean(object.key), reason: 'archived' }); continue; }
       try {
-        hashes.set(object.key, await bucket.sha256(object, signal));
+        const hash = await bucket.sha256(object, signal);
+        remember?.(object, hash);
+        hashes.set(object.key, hash);
       } catch (error) {
+        if (remember && (error instanceof GuardrailError || error?.syscall)) throw error;
         unverified.push({ key: clean(object.key), reason: errorCode(error) });
       }
     }
@@ -99,6 +103,7 @@ export function createTools({ inventory, bucket, prefix, limits, audit, sensitiv
       const callId = calls + 1;
       const started = Date.now();
       calls++;
+      beforeTool?.();
       audit('tool_started', { tool: name, callId }); // throws => the tool does not run
       let result;
       try {
@@ -143,5 +148,5 @@ export function createTools({ inventory, bucket, prefix, limits, audit, sensitiv
     },
     usage: { ...bucket.usage, toolCalls: calls },
   });
-  return { tools: guarded, facts };
+  return { tools: guarded, facts, groups, verify };
 }

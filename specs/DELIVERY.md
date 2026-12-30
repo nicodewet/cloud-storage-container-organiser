@@ -5,14 +5,56 @@ The local conversation is implemented. Live external model qualification
 (AC-020) remains outstanding. [Product requirements](PRODUCT.md) and
 [mandatory guardrails](GUARDRAILS.md) continue to apply.
 
+## Web session allowances
+
+The initial web thresholds are 1,000 GB for downloads and 1,100 GB for
+combined transfer. The web app separates per-turn, conversation and job
+limits from saved AWS and model spending estimates. See [configuration](../docs/CONFIGURATION.md#web-session)
+for the new thresholds, timeouts and rates. CLI limits are unchanged.
+
+## Resumable investigations and cost controls
+
+All 71 backend tests and the separate Firefox test passed locally on
+Node 20.20.2. The following evidence covers the source investigation
+increment of SPEC-013. No live AWS, external model or migration ran.
+
+| Criterion | Local evidence |
+| --- | --- |
+| AC-010 | A synthetic 51,000-object inventory spanned two batches. Separate tests resumed from a saved cursor, switched chat batches without relisting and isolated scopes. |
+| AC-011 | Paused verification reused a completed hash. Cancellation and disconnect prevented pending dispatch. |
+| AC-012 | Firefox approved a listing and model request. Backend tests confirmed denial, replay protection and persisted estimates after reset, restart and rescan. |
+| AC-013 | A stalled AWS page did not advance. Small disk, turn and chat budgets, competing owners and corrupted progress were exercised. |
+
+The tests do not establish real provider pricing, uninterrupted multi-day
+operation, live S3 cursor validity or throughput at terabyte scale. The
+browser must remain connected during active work. An interrupted file
+restarts from its beginning. Chat turns do not resume across restarts.
+
+## Session usage and download approvals
+
+SPEC-001 FR-009, FR-010 and AC-021 were exercised locally with 61 passing
+backend tests and one passing Firefox test. Firefox displayed decimal GB,
+the cost estimate and the one-read control. Synthetic tests covered both
+thresholds, configured rates, rejection, stale and forged decisions,
+replay, disconnect and audit records. No real cloud services were used.
+An earlier concurrent run reported a temporary storage or time limit in
+a conversation test. It did not recur in the sequential reruns.
+
+The estimate uses [configurable planning assumptions](../docs/CONFIGURATION.md#download-approval).
+No live pricing or account billing data was verified. The web spending
+approval path now also covers listings and model requests. AC-020 remains open.
+
 ## Next delivery
 
 [SPEC-013](013-mission-workflow/spec.md) is partially implemented. Web startup
 checks model access before listening and reports failures in the terminal
-and authenticated browser. The current source-only investigator supports
-CLI scanning while AI is blocked. Destination checks, persistent mission
-state, UI scan and assessment, and stage-specific launch decisions remain
-outstanding. Deliver these before SPEC-002.
+and authenticated browser. The source-only investigator supports web
+scanning and batch checks even when model access fails. The web launcher
+still requires configured model credentials. Saved evidence is a snapshot
+bound to source configuration, without automatic detection of changed
+objects. Destination checks, the full UI assessment, stage-specific launch
+decisions and downstream mission state remain outstanding. Global duplicate
+matching across batches remains in SPEC-005.
 
 ## Startup diagnostics on 2026-12-30
 

@@ -51,11 +51,39 @@ export function loadModelConfig(env = process.env) {
 export const WEB_LIMITS = Object.freeze({
   ...LIMITS,
   maxOutputTokensPerCall: 1536,
-  executionMs: 300_000,
-  transferBytes: 768 * 1024 * 1024,
+  ...webPolicy(),
+  executionMs: 7 * 24 * 3600_000,
+  turnMs: 30 * 60_000,
+  turnModelCalls: 20,
+  turnTools: 40,
+  maxToolCalls: 4_000,
+  maxModelCalls: 2_000,
+  maxInputTokens: 40_000_000,
+  maxOutputTokens: 2_400_000,
+  maxDownloadBytes: 1_000_000_000_000, // 1 TB, decimal
+  transferBytes: 1_100_000_000_000, // includes downloads and other network traffic
   metadataBytes: 16 * 1024 * 1024,
   folderEntries: 100_000,
   contextBytes: 96 * 1024,
   responseBytes: 256 * 1024,
   stateBytes: 32 * 1024 * 1024,
 });
+
+// Decimal rates are planning inputs. Store reservations in integer nano-USD.
+export function webPolicy(env = {}) {
+  function setting(name, fallback, max = 1e6, integral = false) {
+    const raw = env[name] ?? String(fallback);
+    const value = Number(raw);
+    if (!/^\d+(\.\d{1,9})?$/.test(raw) || value > max || (integral && (!Number.isInteger(value) || value < 1)))
+      throw new Error('Invalid setting ' + name);
+    return value;
+  }
+  return {
+    awsBudget: setting('AWS_BUDGET_USD', 10), modelBudget: setting('MODEL_BUDGET_USD', 5),
+    listRate: setting('S3_LIST_USD_PER_1000', 0.01),
+    inputRate: setting('MODEL_INPUT_USD_PER_MILLION', 5), outputRate: setting('MODEL_OUTPUT_USD_PER_MILLION', 20),
+    maxS3Requests: setting('AWS_REQUEST_LIMIT', 1_000_000, 10_000_000, true),
+    requestMs: setting('REQUEST_TIMEOUT_SECONDS', 120, 3600, true) * 1000,
+    inventoryDiskBytes: setting('INVENTORY_DISK_GB', 4, 100, true) * 1e9,
+  };
+}

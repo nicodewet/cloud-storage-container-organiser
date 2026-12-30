@@ -21,7 +21,7 @@ export async function openAgent({ tools, stateDir, provider, model, limits, inst
       tools: Object.keys(tools).map(name => `storage.${name}`),
       planning: false, memory: false, scheduling: false,
       builtinTools: { askUser: false, readHistory: false },
-      // Every tool is read-only and bounded, so there is nothing to ask a human about.
+      // The web backend gates excess downloads per HTTP attempt, including retries.
       // The first tool that can write must change this.
       approvals: { mode: 'never' },
       limits: {

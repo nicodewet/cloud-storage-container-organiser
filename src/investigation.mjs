@@ -1,9 +1,11 @@
 import { mkdtempSync, readdirSync, lstatSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { downloadApproval } from './download-approval.mjs';
 import { openAgent } from './agent.mjs';
 import { createTools } from './tools.mjs';
-import { GuardrailError, ReadOnlyBucket } from './s3.mjs';
+import { costBudget } from './budget.mjs';
+import { GuardrailError, listedObject, ReadOnlyBucket } from './s3.mjs';
 import { openProvider } from './provider.mjs';
 import { clean } from './analysis.mjs';
 
@@ -34,10 +36,10 @@ export function runProblem(result) {
   return 'agent_failed';
 }
 
-export function investigation({ scope, provider, model, key, source, limits, audit, transport, credentials, sensitive, protect, stateRoot = tmpdir(), now = () => performance.now() }) {
+export function investigation({ scope, provider, model, key, source, limits, rates, mission, firstPage = 0, audit, transport, credentials, sensitive, protect, stateRoot = tmpdir(), now = () => performance.now() }) {
   const usage = { modelCalls: 0, inputReserved: 0, outputReserved: 0, transferReserved: 0, executionMs: 0, tools: 0 };
   let agent, relay, dir, controller, emit, deadline, blocked, inventory, tools;
-  let bytes = 0, entries = 0;
+  let bytes = 0, entries = 0, turnTools, turnModels;
   const signal = () => controller.signal;
   const warn = reason => {
     audit('incomplete', { reason });
@@ -47,8 +49,32 @@ export function investigation({ scope, provider, model, key, source, limits, aud
     if (stateSize(dir) + limits.responseBytes + limits.contextBytes >= limits.stateBytes) throw new GuardrailError('temporary_storage_limit');
     if (now() >= deadline) throw new GuardrailError('execution_time_limit');
   }
+  const approvals = downloadApproval({ audit, region: scope.region, rates, signal, emit: data => emit(data) });
+  const budget = costBudget({ mission, limits, rates, approvals, audit, signal });
+  async function account(action, detail) {
+    if (action === 'model' && ++turnModels > limits.turnModelCalls) throw new GuardrailError('turn_model_limit');
+    await budget.account(action, detail);
+  }
+  let downloadLimit = limits.maxDownloadBytes, transferLimit = limits.transferBytes;
+  async function reserveDownload(object, cap) {
+    const projected = bucket.usage.downloadedBytes + object.size;
+    const transfer = usage.transferReserved + cap;
+    if (!Number.isSafeInteger(transfer)) throw new GuardrailError('transfer_limit');
+    const excess = projected > downloadLimit || transfer > transferLimit;
+    const extra = Math.max(0, projected - downloadLimit);
+    // Preserve the transfer allowance for the rest of the conversation.
+    const increase = transfer > transferLimit ? cap : extra;
+    if (!Number.isSafeInteger(transferLimit + increase)) throw new GuardrailError('transfer_limit');
+    await budget.account('GetObject', object, { projected, downloadLimit, transferLimit, increase, excess });
+    downloadLimit += extra;
+    transferLimit += increase;
+    usage.downloadLimit = downloadLimit;
+    usage.transferLimit = transferLimit;
+    reserve(cap);
+    bucket.usage.downloadedBytes += object.size;
+  }
   function reserve(n) {
-    if (usage.transferReserved + n > limits.transferBytes) throw new GuardrailError('transfer_limit');
+    if (usage.transferReserved + n > transferLimit) throw new GuardrailError('transfer_limit');
     usage.transferReserved += n;
   }
   function record(event, data) {
@@ -60,18 +86,65 @@ export function investigation({ scope, provider, model, key, source, limits, aud
   }
   const bucket = new ReadOnlyBucket(scope, limits, record, {
     credentials, transport, web: {
-      signal, reserve, source, protect,
+      signal, reserve, reserveDownload, account, source, protect,
       checkTime() {
         if (now() >= deadline) stop('execution_time_limit');
         signal().throwIfAborted();
       },
     },
   });
+  function safeObject(o) {
+    return typeof o.Key === 'string' && o.Key.startsWith(scope.prefix) &&
+      !sensitive(o.Key) && !sensitive(o.StorageClass ?? '') && !sensitive(o.ETag ?? '') &&
+      Number.isSafeInteger(o.Size) && o.Size >= 0;
+  }
+  async function scan() {
+    while (!mission.state.complete) {
+      signal().throwIfAborted();
+      const page = await bucket.page(mission.state.token, signal());
+      signal().throwIfAborted();
+      const rows = page.Contents ?? [];
+      if (!rows.every(safeObject) || typeof page.IsTruncated !== 'boolean')
+        throw new GuardrailError('unsafe_or_incomplete_page');
+      mission.append(rows.map(listedObject), page.NextContinuationToken, !page.IsTruncated);
+      emit({ progress: 'Listed ' + mission.state.count + ' objects', mission: mission.summary() });
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  }
+  function prepare(forChat = false) {
+    bytes = entries = 0;
+    inventory = mission.window(o => accept({ Key: o.key, Size: o.size, ETag: o.etag, StorageClass: o.storageClass }), forChat, firstPage);
+    const hashes = forChat ? new Map() : mission.cached(inventory.objects);
+    return createTools({ inventory, bucket, prefix: scope.prefix, limits, audit: record, sensitive, onResult, signal, hashes,
+      remember: forChat ? undefined : mission.remember, beforeTool, progress: (count, id) => emit({ progress: 'Checking ' + id + ' · ' + count + ' objects hashed in this batch' }) });
+  }
+  async function verifyBatches() {
+    while (mission.state.offset < mission.state.pages) {
+      const batch = prepare();
+      for (let i = mission.state.nextGroup; i < batch.groups.length; i++) {
+        signal().throwIfAborted();
+        audit('verification_group', { page: mission.state.offset, index: i });
+        const result = await batch.verify(batch.groups[i], signal());
+        signal().throwIfAborted();
+        mission.checkpoint(i, result);
+        emit({ mission: mission.summary(), progress: 'Checked group ' + (i + 1) + ' of ' + batch.groups.length });
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      mission.advance(inventory.end);
+      emit({ mission: mission.summary() });
+    }
+    emit({ progress: 'Batch checks finished. Cross-batch duplicates remain unknown.' });
+  }
+  function beforeTool() {
+    if (++turnTools > limits.turnTools) {
+      stop('turn_tool_limit');
+      throw new GuardrailError('turn_tool_limit');
+    }
+  }
   function accept(o) {
     bytes += Buffer.byteLength(JSON.stringify(o));
     entries += o.Key.split('/').length - 1;
-    return bytes <= limits.metadataBytes && entries <= limits.folderEntries &&
-      !sensitive(o.Key) && !sensitive(o.StorageClass ?? '') && Number.isSafeInteger(o.Size) && o.Size >= 0;
+    return safeObject(o) && bytes <= limits.metadataBytes && entries <= limits.folderEntries;
   }
   function onResult(tool, result) {
     emit({ evidence: { label: labels[tool], tool, result } });
@@ -93,19 +166,24 @@ export function investigation({ scope, provider, model, key, source, limits, aud
   }
   function stop(reason) {
     if (blocked) return;
+    if (reason === 'cancelled' && mission) {
+      mission.state.task = null;
+      try { mission.save(); } catch { reason = 'checkpoint_write_failed'; }
+    }
     blocked = reason;
     controller.abort();
     agent?.session.cancel().catch(() => {});
     warn(reason);
   }
-  async function ask(question, send, disconnect) {
+  async function ask(question, send, disconnect, action = 'ask') {
+    turnModels = turnTools = 0;
     emit = send;
     if (blocked) {
       warn(blocked);
       return emit({ usage: { ...usage, ...bucket.usage } });
     }
     const start = now();
-    const remaining = limits.executionMs - usage.executionMs;
+    const remaining = Math.min(limits.executionMs - usage.executionMs, action === 'ask' ? limits.turnMs : Infinity);
     deadline = start + remaining;
     controller = new AbortController();
     const cancel = () => stop('connection_closed');
@@ -118,21 +196,39 @@ export function investigation({ scope, provider, model, key, source, limits, aud
     let stage = 'listing_failed';
     try {
       if (remaining <= 0) throw new GuardrailError('execution_time_limit');
+      if (mission && action !== 'ask') {
+        if (action === 'rescan') mission.reset();
+        mission.state.task = action === 'verify' ? 'verify' : 'scan';
+        mission.save();
+        emit({ progress: 'Listing current objects…' });
+        await scan();
+        if (action === 'verify') {
+          stage = 'verification_interrupted';
+          await verifyBatches();
+        }
+        mission.state.task = null;
+        mission.save();
+        return;
+      }
       if (!inventory) {
         emit({ progress: 'Listing current objects…' });
-        inventory = await bucket.list(n => emit({ progress: 'Listed ' + n + ' objects' }), signal(), accept);
+        if (mission) {
+          await scan();
+          ({ tools } = prepare(true));
+        } else inventory = await bucket.list(n => emit({ progress: 'Listed ' + n + ' objects' }), signal(), accept);
         signal().throwIfAborted();
+        if (mission) emit({ batch: { start: firstPage, end: inventory.end, pages: mission.state.pages } });
         emit({ evidence: { label: 'Listing · current versions only', tool: 'ListObjectsV2',
           result: { listed: inventory.objects.length, truncated: inventory.truncated } } });
         if (inventory.truncated) warn(inventory.reason ?? 'listing_truncated_unlisted_objects_unknown');
-        ({ tools } = createTools({ inventory, bucket, prefix: scope.prefix, limits, audit: record, sensitive, onResult, signal }));
+        if (!mission) ({ tools } = createTools({ inventory, bucket, prefix: scope.prefix, limits, audit: record, sensitive, onResult, signal, beforeTool }));
       }
       stage = 'agent_or_provider_failed';
       emit({ progress: 'Waiting for ' + provider.name + '…' });
       if (!agent) {
         dir = mkdtempSync(join(stateRoot, 'storage-chat-'));
         checkState();
-        relay = await openProvider({ provider, key, limits, usage, sensitive, reserve, signal, audit, checkState, fail: stop });
+        relay = await openProvider({ provider, key, limits, usage, sensitive, reserve, account, signal, audit, checkState, fail: stop });
         agent = await openAgent({ tools, stateDir: join(dir, 'state'), provider: relay.config, model, limits,
           instructions: `Answer the user's S3 investigation question concisely in plain text. Use storage tools when evidence is missing.
 Reuse earlier results. Cite the tool and figures for each claim. Separate measurements, rule flags, inferences and unknowns.
@@ -166,11 +262,16 @@ Current versions only. Listing is ${inventory.truncated ? 'partial; unlisted obj
       clearInterval(watch);
       disconnect.removeEventListener('abort', cancel);
       usage.executionMs += Math.ceil(now() - start);
-      const totals = { ...usage, ...bucket.usage };
+      const totals = { ...usage, ...bucket.usage, spend: budget.spend };
+      if (mission) emit({ mission: mission.summary() });
       audit('turn_finished', totals);
       emit({ usage: totals });
       if (blocked) await close();
     }
   }
-  return { ask, close };
+  return { ask, close, decide: approvals.decide, interrupt(reason) {
+    if (!controller || blocked) return false;
+    stop(reason);
+    return true;
+  } };
 }

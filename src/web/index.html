@@ -24,8 +24,46 @@
 <button id="retry">Retry API check</button>
 </aside>
 <p id="privacy"></p>
-<details><summary>Session usage and limits</summary><pre id="usage"></pre><pre id="limits"></pre></details>
+<div id="mission" hidden>
+<h2>Investigation progress</h2>
+<strong id="inventory"></strong>
+<p id="snapshot"></p>
+<p id="checks"></p>
+<div class="actions">
+<button id="scan">Start scan</button>
+<button id="verify">Check for duplicates</button>
+<button id="rescan">Rescan</button>
+</div>
+<p>Scans save metadata locally. Duplicate checks download candidates and may incur charges. Checks run within batches. Matches across batches remain unknown. Chat starts with the first batch. Switch batches to investigate later pages.</p>
+<p>Starting a job clears the current chat. Closing this tab stops work at the last checkpoint.</p>
+<h2>Estimated spending</h2>
+<strong id="spend"></strong>
+<p id="attempts"></p>
+<p>Saved across restarts. Estimates use configured rates and include failed attempts. Startup probes are separate. Review spending before approving more work.</p>
+</div>
+<div id="controls" hidden>
+<button id="pause">Pause</button>
+<button id="cancel">Cancel</button>
+</div>
+<details><summary>Session usage and limits</summary>
+<p>Reserved or used / limit. Sizes use decimal GB. Reservations include failed attempts and may exceed billed usage.</p>
+<dl id="usage"></dl>
+</details>
+<div id="batch" hidden>
+<p id="coverage"></p>
+<button id="first">First batch</button>
+<button id="next">Next batch</button>
+</div>
 <article aria-live="polite"></article>
+<aside id="approval" hidden aria-labelledby="approvalTitle">
+<h2 id="approvalTitle">Allow an additional S3 download?</h2>
+<p><strong id="quote"></strong></p>
+<p id="volume"></p>
+<p id="rates"></p>
+<p id="consequence">Allow one attempt only. Retries may need new approval. Declining skips further over-budget reads in this conversation and may leave duplicates unverified.</p>
+<button id="decline">Decline</button>
+<button id="allow">Allow one read</button>
+</aside>
 <form id="ask">
 <label for="question">Ask about this scope</label>
 <div><input id="question" placeholder="How many objects are in the photos folder?" maxlength="2000" required autocomplete="off"><button>Ask</button></div>

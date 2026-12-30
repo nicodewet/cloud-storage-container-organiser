@@ -47,28 +47,51 @@ export function assertAllowedRequest(request, { bucket, prefix }) {
 
 // Cap AWS response bodies before the SDK buffers XML or delivers a stream.
 async function boundedRequest(transport, request, options, maxBytes) {
-  const result = await transport.handle(request, options);
+  const idle = new AbortController();
+  const timer = setTimeout(() => idle.abort(), options.timeoutMs);
+  const abortSignal = AbortSignal.any([options.abortSignal, idle.signal]);
+  let result;
+  try {
+    result = await transport.handle(request, { ...options, abortSignal });
+  } catch (error) {
+    clearTimeout(timer);
+    if (idle.signal.aborted) throw new GuardrailError('aws_request_timeout');
+    throw error;
+  }
   const { response } = result;
   const cap = new Transform({
     transform(chunk, encoding, done) {
+      timer.refresh();
       maxBytes -= chunk.length;
       if (maxBytes < 0) done(new GuardrailError('aws_response_limit'));
       else done(null, chunk);
     },
   });
+  const abort = () => cap.destroy(new GuardrailError(idle.signal.aborted ? 'aws_request_timeout' : 'request_cancelled'));
+  abortSignal.addEventListener('abort', abort, { once: true });
+  cap.once('close', () => {
+    clearTimeout(timer);
+    abortSignal.removeEventListener('abort', abort);
+  });
   pipeline(response.body, cap, () => {}); // pipeline propagates errors to the SDK reader
   response.body = cap;
+  if (abortSignal.aborted) abort();
   return result;
+}
+
+export function listedObject(o) {
+  return { key: o.Key, size: o.Size ?? 0, etag: o.ETag ?? '',
+    modified: o.LastModified?.toISOString() ?? null, storageClass: o.StorageClass ?? 'STANDARD' };
 }
 
 export class ReadOnlyBucket {
   #download = new AsyncLocalStorage();
-  #client; #scope; #limits; #audit;
+  #client; #web; #scope; #limits; #audit;
   usage = { s3Requests: 0, downloadedBytes: 0 };
 
   // `credentials` and `transport` are replaced only by tests.
   constructor(scope, limits, audit, { credentials, transport, web } = {}) {
-    this.#scope = scope; this.#limits = limits; this.#audit = audit;
+    this.#web = web; this.#scope = scope; this.#limits = limits; this.#audit = audit;
     const charge = operation => {
       web?.checkTime();
       if (this.usage.s3Requests >= limits.maxS3Requests) throw new GuardrailError('s3_request_budget_exhausted');
@@ -76,15 +99,20 @@ export class ReadOnlyBucket {
       audit('s3_request', { operation, n: this.usage.s3Requests });
     };
     if (web && !credentials && !web.source) throw new GuardrailError('source_credentials_required');
+    const timed = options => ({ ...options, timeoutMs: limits.requestMs ?? 120000, abortSignal: AbortSignal.any([
+      web.signal(),
+      ...(options?.abortSignal ? [options.abortSignal] : []),
+    ]) });
     const assume = fromTemporaryCredentials({
       masterCredentials: web?.source,
       clientConfig: { region: scope.region, ...(web && {
         endpoint: 'https://sts.' + scope.region + '.amazonaws.com',
         requestHandler: {
-          handle(request, options) {
-            charge('AssumeRole');
+          async handle(request, options) {
             web.reserve(65536);
-            return boundedRequest(inner, request, { ...options, abortSignal: web.signal() }, 65536);
+            charge('AssumeRole');
+            await web.account?.('AssumeRole');
+            return boundedRequest(inner, request, timed(options), 65536);
           },
         },
       }) },
@@ -103,22 +131,37 @@ export class ReadOnlyBucket {
     });
     const inner = transport ?? this.#client.config.requestHandler;
     this.#client.config.requestHandler = {
-      handle: (request, options) => {
+      handle: async (request, options) => {
         const operation = assertAllowedRequest(request, scope);
-        charge(operation);
         let cap = 4 * 1024 * 1024;
         if (operation === 'GetObject') {
-          const size = this.#download.getStore();
-          if (!Number.isSafeInteger(size) || size < 0 || this.usage.downloadedBytes + size > limits.maxDownloadBytes)
+          const object = this.#download.getStore();
+          const size = object?.size;
+          if (!Number.isSafeInteger(size) || size < 0 || !Number.isSafeInteger(this.usage.downloadedBytes + size + 65536))
             throw new GuardrailError('download_budget_exhausted');
           cap = size + 65536;
-          web?.reserve(cap);
-          this.usage.downloadedBytes += size;
+          if (web?.reserveDownload) {
+            if (this.usage.s3Requests >= limits.maxS3Requests) throw new GuardrailError('s3_request_budget_exhausted');
+            await web.reserveDownload(object, cap);
+          } else {
+            if (this.usage.downloadedBytes + size > limits.maxDownloadBytes) throw new GuardrailError('download_budget_exhausted');
+            web?.reserve(cap);
+            this.usage.downloadedBytes += size;
+          }
         } else web?.reserve(cap);
-        return web ? boundedRequest(inner, request, options, cap) : inner.handle(request, options);
+        charge(operation);
+        if (web && operation !== 'GetObject') await web.account?.(operation);
+        web?.checkTime();
+        return web ? boundedRequest(inner, request, timed(options), cap) : inner.handle(request, options);
       },
       destroy: () => inner.destroy?.(),
     };
+  }
+
+  async page(token, signal) {
+    return this.#client.send(new ListObjectsV2Command({
+      Bucket: this.#scope.bucket, Prefix: this.#scope.prefix, ContinuationToken: token, MaxKeys: 1000,
+    }), { abortSignal: signal });
   }
 
   /** Lists object metadata. Never reads object contents. */
@@ -139,10 +182,7 @@ export class ReadOnlyBucket {
       for (const o of page.Contents ?? []) {
         if (objects.length >= this.#limits.maxObjects || !o.Key?.startsWith(this.#scope.prefix) || !accept(o))
           return { objects, truncated: true, reason: 'inventory_limit_or_unsafe_metadata' };
-        objects.push({
-          key: o.Key, size: o.Size ?? 0, etag: o.ETag ?? '',
-          modified: o.LastModified?.toISOString() ?? null, storageClass: o.StorageClass ?? 'STANDARD',
-        });
+        objects.push(listedObject(o));
       }
       token = page.NextContinuationToken;
       truncated = Boolean(page.IsTruncated);
@@ -155,8 +195,9 @@ export class ReadOnlyBucket {
   /** Streams an object through SHA-256. Only the digest leaves this method. */
   async sha256(object, signal) {
     // Reserve the full size up front, so a failed download still uses up budget.
-    if (this.usage.downloadedBytes + object.size > this.#limits.maxDownloadBytes) throw new GuardrailError('download_budget_exhausted');
-    const response = await this.#download.run(object.size, () => this.#client.send(new GetObjectCommand({
+    if ((!this.#web?.reserveDownload || this.usage.s3Requests >= this.#limits.maxS3Requests) &&
+        this.usage.downloadedBytes + object.size > this.#limits.maxDownloadBytes) throw new GuardrailError('download_budget_exhausted');
+    const response = await this.#download.run(object, () => this.#client.send(new GetObjectCommand({
       Bucket: this.#scope.bucket, Key: object.key, IfMatch: object.etag, // fails if changed since listing
     }), { abortSignal: signal }));
     const hash = createHash('sha256');

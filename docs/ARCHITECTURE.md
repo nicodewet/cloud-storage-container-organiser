@@ -39,6 +39,43 @@ Rules flag empty, system and temporary files, missing extensions, problematic ch
 - [audit.mjs](../src/audit.mjs) synchronously appends timestamped JSON lines to `logs/audit-<run-id>.jsonl`. Each tool invocation and S3 HTTP attempt must log successfully before execution. Other events record run scope and limits, inventory completion, tool timing and errors, model usage and agent completion.
 - `reports/assessment-<run-id>.md` separates any model narrative from code-generated JSON covering the overview, problems, suspected group counts, verification outcomes and usage.
 
+## Persistent investigation
+
+The web launcher keeps a private [checkpoint](../src/mission.mjs) for each
+source bucket, prefix, role and region. One local process owns it at a time.
+A saved cursor advances only after the page is written. Checksums detect
+accidental corruption of page and progress files. File permissions protect
+local data. These checks are not protection against a malicious local owner.
+No transcript, credentials or pending approval is restored.
+
+The scan streams S3 pages to disk. Analysis reuses the existing deterministic
+tools on bounded consecutive batches. Chat can select a later batch with
+a fresh context. Bulk verification records completed file hashes against
+listed identities in the active batch, advances after each group and retains
+summary counts after retiring a batch. Interrupted reads restart with the
+listed ETag. A listing is a historical observation. It cannot establish
+that the source has stayed unchanged. Global comparisons and destination
+validation remain future work.
+
+The application handles long jobs outside the model loop. A pause,
+disconnect or cancellation interrupts active requests. Resume is explicit.
+[Spending reservations](../src/budget.mjs) use integer billionths of a USD
+and persist before dispatch, independently of turn and temporary chat limits.
+Listing and model requests use the same one-use decision channel as downloads.
+AWS idle timers refresh as data arrives so a large active download can continue.
+The model adapter applies a separate total request deadline.
+
+## Web download approvals
+
+The S3 transport checks the listed object size on every GET attempt,
+including retries. [Download approval](../src/download-approval.mjs)
+issues a one-use request on the active conversation stream before an
+over-budget read. Only an authenticated decision matching both the current
+revision and pending ID can resume it. The server computes the estimate and
+reserves additional capacity. The model has no approval tool. Other transfer
+reservations and local safety limits remain enforced. See the
+[approval and estimate policy](CONFIGURATION.md#download-approval).
+
 ## Local conversation
 
 The web launcher checks provider access before listening. The check sends
@@ -57,7 +94,7 @@ rejects stale tabs. One turn runs at a time. The page consumes newline-delimited
 JSON, renders only text, and separates interpretation from tool evidence.
 A restrictive content security policy blocks embedded and external resources.
 
-[investigation.mjs](../src/investigation.mjs) lists on the first question,
+[investigation.mjs](../src/investigation.mjs) reuses saved pages or lists on demand,
 retains one inventory, hash cache, set of tools and OpenWorker session,
 and keeps tool results in their native conversation roles. Listing failures
 after a page retain partial data. Requests are bounded at the AWS transport
@@ -70,7 +107,7 @@ credentials and common secret patterns. It cannot identify arbitrary secrets
 hidden in user text or filenames.
 
 The extension lookup matches the final suffix case-insensitively across all
-listed objects, including types outside the overview's top 15. It accepts
+objects in the current analysis batch, including types outside the overview's top 15. It accepts
 1–10 ASCII letters or digits without a dot. It reports bytes and decimal MB
 without filenames or downloads. Partial listings set `complete` to false.
 
@@ -80,7 +117,7 @@ an agent limit. The backend distinguishes interrupted, cancelled, failed and
 empty runs using fixed categories and discards raw failure messages.
 
 The server writes owner-only logs/web-*.jsonl with operation names, counters,
-outcomes and fixed error codes. No web report is written. State and scratch
+outcomes and fixed error codes. No web report is written. Agent state and scratch
 share a private temporary directory. Reset, explicit end, terminal failure
 and orderly shutdown remove it. Page exit requests end on a best-effort
 basis. Stop the server to finish reliably. A forced kill may leave a

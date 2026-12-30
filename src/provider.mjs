@@ -109,7 +109,7 @@ export async function checkAccess({ provider, key, model, audit, send = fetch })
   return reason;
 }
 
-export async function openProvider({ provider, key, limits, usage, sensitive, reserve, signal, audit, checkState, fail }) {
+export async function openProvider({ provider, key, limits, usage, sensitive, reserve, account, signal, audit, checkState, fail }) {
   const token = randomBytes(32).toString('hex');
   const anthropic = provider.api === 'anthropic';
   const server = createServer(async (req, res) => {
@@ -137,15 +137,17 @@ export async function openProvider({ provider, key, limits, usage, sensitive, re
       usage.modelCalls++;
       usage.inputReserved += input;
       usage.outputReserved += output;
+      await account?.('model', { input, output });
+      active.throwIfAborted();
       audit('provider_attempt', { ...usage });
-      const response = await requestModel(provider, key, body, active, limits.responseBytes);
+      const response = await requestModel(provider, key, body, AbortSignal.any([active, AbortSignal.timeout(limits.requestMs)]), limits.responseBytes);
       const data = await boundedBody(response.body, limits.responseBytes);
       if (sensitive(data)) throw new GuardrailError('sensitive_response');
       if (provider.api === 'responses') checkResponsesStream(data);
       checkState();
       res.writeHead(200, { 'content-type': 'text/event-stream' }).end(data);
     } catch (error) {
-      fail(error instanceof GuardrailError ? error.code : 'provider_failed');
+      fail(error instanceof GuardrailError ? error.code : error?.name === 'TimeoutError' ? 'provider_timeout' : 'provider_failed');
       res.writeHead(400).end();
     }
   });

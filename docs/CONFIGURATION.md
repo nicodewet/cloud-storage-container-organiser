@@ -85,23 +85,70 @@ and credential processes are unsupported here because automatic discovery
 can initiate unmetered requests. The backend assumes the scoped role before
 any S3 request. Use a standard commercial AWS region.
 
-[Web limits](../src/config.mjs) apply to the whole conversation, including
-failed turns. Only a human-reviewed code change should increase them.
-The browser cannot override them.
+The launcher reads these optional settings from the shell or private
+`.env` file. Restart after changes. The defaults are illustrative planning
+inputs. Check your actual region, storage class and model rates.
 
-| Resource | Session policy |
+| Variable | Default | Meaning |
+| --- | ---: | --- |
+| AWS_BUDGET_USD | 10 | Cumulative AWS estimate before approval |
+| MODEL_BUDGET_USD | 5 | Cumulative model estimate before approval |
+| S3_LIST_USD_PER_1000 | 0.01 | USD per 1,000 LIST attempts |
+| MODEL_INPUT_USD_PER_MILLION | 5 | USD per million reserved input tokens |
+| MODEL_OUTPUT_USD_PER_MILLION | 20 | USD per million reserved output tokens |
+| AWS_REQUEST_LIMIT | 1000000 | Maximum STS and S3 attempts per job or conversation |
+| REQUEST_TIMEOUT_SECONDS | 120 | AWS inactivity and provider request timeout |
+| INVENTORY_DISK_GB | 4 | Saved inventory page allowance per scope |
+
+Use a zero USD budget to require approval for every positive estimate.
+The app reserves costs before dispatch, including retries and failed attempts.
+Each approval covers one request. A higher ongoing threshold requires editing
+the local configuration. Estimates persist for the bucket, prefix, region
+and role across rescans, conversations and restarts. The startup probe and
+its optional retry are separately bounded and excluded. STS is counted with
+zero estimated charge. Model input reservations use serialized request
+length plus 2,048 tokens of framing allowance. Output uses the requested cap.
+Reservations can significantly exceed actual usage.
+
+| Resource | Web policy |
 | --- | --- |
-| Listing | 50,000 objects, 16 MiB of serialized metadata, 100,000 path separators |
-| AWS | 300 combined STS and S3 attempts including retries, 500 MiB of listed download sizes charged per attempt |
-| Transfer | 768 MiB of reserved application payloads. Each listing reserves 4 MiB, STS 64 KiB, each download its size plus 64 KiB, each model request its input allowance plus 256 KiB |
-| Tools | 40 calls, 24,000 serialized characters per result |
-| Model | 20 calls including retries and summaries. Reserve up to 1,536 output tokens per call within 24,000 total. Reserve serialized request bytes plus 2,048 for framing against 400,000 input tokens |
-| Context | 2,000 characters per question, 8 KiB browser request, 96 KiB per model request and 256 KiB per streamed provider response |
-| Time and state | Five minutes of active work across turns. Check temporary state against 32 MiB with headroom for a request and response |
+| Inventory | Pages of up to 1,000 objects. Analysis batches of up to 50,000 objects, 16 MiB of metadata and 100,000 path separators |
+| Downloads and transfers | 1,000 GB and 1,100 GB respectively per conversation or job. Each listing reserves 4 MiB, STS 64 KiB, each download its size plus 64 KiB, each model request its input allowance plus 256 KiB |
+| Agent turn | 30 minutes, 20 model calls and 40 tools |
+| Conversation | 2,000 model calls, 4,000 tools, 40 million input and 2.4 million output tokens. Each response permits up to 1,536 output tokens |
+| Context | 2,000 characters per question, 8 KiB browser request, 96 KiB per model request, 256 KiB per provider response and 24,000 characters per tool result |
+| Execution | Seven days active time per job or conversation including approval waits. Resume saved work in a new job if interrupted |
+| Temporary agent state | 32 MiB with headroom for one request and response |
 
-Reservations can exceed billed usage. Reported tokens depend on provider
-telemetry. Transfer accounting excludes wire overhead. Memory is bounded by
-workload sizes, without an OS process quota. State checks run at turn and
-provider boundaries and every 100 ms during work. The runtime can write
-between checks. A terminal failure stops the session. Review the evidence
-already shown before starting another conversation.
+Transfer reservations exclude wire overhead. Local limits bound workloads
+without imposing OS quotas. Temporary state checks run at turn and provider
+boundaries and every 100 ms while active. The runtime can write between checks.
+The inventory allowance excludes audit logs, checkpoint control records,
+the current hash journal and filesystem overhead. Protect the local state
+directory and keep sufficient disk space. A changed source requires a rescan.
+
+### Download approval
+
+The session view uses decimal GB (1 GB = 1,000,000,000 bytes). Initial
+download and transfer thresholds are 1,000 GB and 1,100 GB respectively.
+Downloads count towards both. Charges can accrue before any prompt.
+A duplicate check pauses before an S3 GET that would exceed either data
+threshold. Each approval covers one attempt, including its transfer reservation.
+Retries are assessed again. Declining skips further over-budget reads in
+this conversation or stops the current verification job. A disconnect or expired execution timer cancels the
+pending read. Unread files remain unverified. CLI limits are unchanged.
+
+The estimate covers the entire proposed GET, not just the excess. The
+following illustrative assumptions are editable in the private `.env` file.
+Check [AWS S3 pricing](https://aws.amazon.com/s3/pricing/) for your region,
+storage classes and network path before approving. Restart after changes.
+
+| Setting | Default USD | Applied to |
+| --- | ---: | --- |
+| S3_EGRESS_USD_PER_GB | 0.12 | Each decimal GB downloaded |
+| S3_RETRIEVAL_USD_PER_GB | 0.03 | Each decimal GB outside S3 Standard |
+| S3_GET_USD_PER_1000 | 0.01 | 1/1,000 of this rate per attempt |
+
+These assumptions are not live regional prices or a billing guarantee.
+The estimate excludes discounts, free allowances, taxes, AI usage and
+other services. The app does not query your AWS billing account.

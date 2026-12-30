@@ -4,10 +4,12 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { loadSharedConfigFiles } from '@smithy/core/config';
-import { loadConfig, loadModelConfig, WEB_LIMITS } from './config.mjs';
+import { openMission } from './mission.mjs';
+import { loadConfig, loadModelConfig, WEB_LIMITS, webPolicy } from './config.mjs';
 import { createAudit } from './audit.mjs';
 import { boundedBody, checkAccess } from './provider.mjs';
 import { investigation } from './investigation.mjs';
+import { downloadRates } from './download-approval.mjs';
 
 const assets = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css']]
   .map(([path, file], i) => [path, { type: ['text/html', 'text/javascript', 'text/css'][i],
@@ -29,7 +31,7 @@ function startupWarning(provider, reason) {
   const [title, action] = messages[reason] ?? ['Could not confirm API access.', 'Check connectivity, model settings and provider status.'];
   return {
     title: (openai ? 'OpenAI' : 'Anthropic') + ' — ' + title,
-    impact: 'You can still run npm run scan in another terminal. It reads S3 metadata without AI. ' +
+    impact: 'You can still run npm run scan in another terminal or scan here. It reads S3 metadata without AI. ' +
       'AI conversation and assessment are blocked. You cannot complete the migration because planning requires an AI assessment.',
     action: action + (openai ? ' ChatGPT billing is separate from OpenAI API billing.' : ''),
     billing,
@@ -66,7 +68,9 @@ export async function startWeb(options) {
   }
   let retried = false;
   let warning = options.checkOnStart ? await readiness() : null;
-  let chat, active, origin, revision, closing = false;
+  const mission = options.missionRoot && openMission(options.missionRoot, scope, limits);
+  let chat, active, running, origin, revision, closing = false, firstPage = 0;
+  const createChat = () => investigation({ ...options, mission, firstPage, audit: (event, data) => audit(event, { revision, ...data }), limits, sensitive, protect });
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 }, async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     res.setHeader('Cache-Control', 'no-store');
@@ -85,6 +89,16 @@ export async function startWeb(options) {
       let input;
       try { input = JSON.parse(await boundedBody(req, 8192)); } catch { return deny(400); }
       if (!input || typeof input !== 'object' || Array.isArray(input)) return deny(400);
+      if (req.url === '/pause' || req.url === '/cancel') {
+        if (!running || input.revision !== revision || Object.keys(input).length !== 1 ||
+            !running.interrupt(req.url === '/pause' ? 'paused' : 'cancelled')) return deny(409);
+        return res.writeHead(204).end();
+      }
+      if (req.url === '/download-decision') {
+        if (!active || !running || input.revision !== revision || Object.keys(input).length !== 3 ||
+            !running.decide(input.id, input.allow)) return deny(409);
+        return res.writeHead(204).end();
+      }
       if (active) return deny(409);
       if (req.url === '/retry' && warning && !retried && revision && input.revision === revision && Object.keys(input).length === 1) {
         retried = true;
@@ -92,14 +106,17 @@ export async function startWeb(options) {
         try { warning = await active; } finally { active = null; }
         return res.end(JSON.stringify({ warning, retried }));
       }
-      if (req.url === '/new' && !Object.keys(input).length) {
+      if ((req.url === '/new' && !Object.keys(input).length) ||
+          (req.url === '/batch' && mission?.state.complete && chat && input.revision === revision &&
+            Object.keys(input).length === 2 && Number.isSafeInteger(input.page) && input.page >= 0 && input.page < mission.state.pages)) {
+        firstPage = input.page ?? 0;
         audit('new_conversation');
         active = Promise.resolve(chat?.close());
         try { await active; } finally { active = null; }
         for (const secret of secrets) if (!permanent.has(secret)) secrets.delete(secret);
         revision = randomUUID();
-        chat = investigation({ ...options, audit: (event, data) => audit(event, { revision, ...data }), limits, sensitive, protect });
-        return res.end(JSON.stringify({ scope: location, provider: provider.name, revision, limits, warning, retried }));
+        chat = createChat();
+        return res.end(JSON.stringify({ scope: location, provider: provider.name, revision, limits, warning, retried, firstPage, mission: mission?.summary() }));
       }
       if (req.url === '/end' && chat && input.revision === revision && Object.keys(input).length === 1) {
         audit('conversation_closed', { revision });
@@ -109,17 +126,35 @@ export async function startWeb(options) {
         return res.writeHead(204).end();
       }
       const { question } = input;
-      if (warning || !chat || req.url !== '/ask' || input.revision !== revision || Object.keys(input).length !== 2 ||
+      const work = mission && ['/scan', '/verify', '/rescan'].includes(req.url);
+      if (!chat || input.revision !== revision) return deny(400);
+      if (work ? Object.keys(input).length !== 1 :
+          warning || req.url !== '/ask' || Object.keys(input).length !== 2 ||
           typeof question !== 'string' || !question.trim() || question.length > 2000 || /\p{C}/u.test(question) ||
           sensitive(question)) return deny(400);
-      audit('question_accepted', { revision });
+      const action = req.url.slice(1);
+      audit(work ? 'work_started' : 'question_accepted', { revision, action });
+      if (work) {
+        firstPage = 0;
+        active = chat.close();
+        try { await active; } finally { active = null; }
+        chat = createChat();
+      }
+      running = chat;
       res.writeHead(200, { 'content-type': 'application/x-ndjson' });
       const abort = new AbortController();
       res.on('close', () => { if (!res.writableEnded) abort.abort(); });
       active = chat.ask(question, data => {
         if (!res.destroyed) res.write(JSON.stringify(data) + '\n');
-      }, abort.signal);
-      try { await active; } finally { active = null; }
+      }, abort.signal, action);
+      try {
+        await active;
+        if (work) {
+          active = running.close();
+          await active;
+          chat = createChat();
+        }
+      } finally { running = null; active = null; }
       res.end();
     } catch {
       closing = true;
@@ -134,6 +169,7 @@ export async function startWeb(options) {
     server.closeAllConnections();
     await active?.catch(() => {});
     await chat?.close();
+    mission?.close();
   }
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -155,11 +191,13 @@ function cannotStart(message) {
 
 async function main() {
   process.umask(0o077);
-  let scope, modelConfig;
+  let scope, modelConfig, rates, limits;
   // These validators emit fixed messages containing variable names only.
   try {
     scope = loadConfig();
     modelConfig = loadModelConfig();
+    rates = downloadRates(process.env);
+    limits = { ...WEB_LIMITS, ...webPolicy(process.env) };
   } catch (error) {
     return cannotStart(error.message);
   }
@@ -173,8 +211,8 @@ async function main() {
     return cannotStart(profile ? 'Check AWS_PROFILE for resolved keys in the AWS credentials or config file.'
       : 'Set AWS_PROFILE or provide AWS credentials in the launching shell.');
   const audit = createAudit('logs/web-' + randomUUID() + '.jsonl');
-  audit('web_start', { limits: WEB_LIMITS });
-  const app = await startWeb({ scope, provider, model, key: process.env[provider.credentials.apiKeyEnv], source, audit, checkOnStart: true });
+  audit('web_start', { limits });
+  const app = await startWeb({ scope, provider, model, rates, limits, missionRoot: 'state/investigations', key: process.env[provider.credentials.apiKeyEnv], source, audit, checkOnStart: true });
   console.log('Open', app.origin, '\nLocal access code (keep private)', app.code);
   for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => app.shutdown());
 }

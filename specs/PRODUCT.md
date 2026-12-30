@@ -556,6 +556,15 @@ to the agent.
 
 ## Resource Consumption and Cost
 
+- **PR-007** Separate bounded agent turns and conversation resources from
+  long-running investigation work. Support progress, pause, cancellation
+  and recovery from durable checkpoints. Bound individual network waits
+  and local resource usage without limiting a scan to one in-memory batch.
+- **PR-008** Maintain cumulative AWS and model cost estimates across
+  sessions for an investigation. Use configurable USD budgets, disclose
+  pricing assumptions and require explicit, scoped human approval before
+  exceeding them. Granting more spend cannot override safety controls.
+
 The application must operate within explicit resource
 consumption limits.
 

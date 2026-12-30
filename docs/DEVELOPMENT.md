@@ -50,7 +50,11 @@ Codex loads `.agents/skills/openworker-harness-builder/`. Invoke `$openworker-ha
 
 ## Local web verification
 
-Run `npm test` for CLI and web backend checks. [Web fixtures](../test/fixture.mjs)
+Run `npm test` for CLI and web backend checks. The
+[mission tests](../test/mission.test.mjs) use private temporary directories
+and synthetic listings. They exercise restart, spending approvals, batch
+selection, timeout and cancellation without a provider account or AWS.
+Run the browser suite separately to reduce resource contention. [Web fixtures](../test/fixture.mjs)
 inject synthetic S3 transport and a scripted loopback provider. Tests of
 external authentication intercept fetch before dispatch.
 

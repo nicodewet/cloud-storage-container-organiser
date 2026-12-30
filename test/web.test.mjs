@@ -370,3 +370,64 @@ for (const [status, code, title] of [
   assert.equal(warning.title, 'Anthropic — ' + title + '.');
   assert.deepEqual(f.requests, []);
 });
+
+test('costed approval is scoped, single-use and required before each excess read', { timeout: 15000 }, async t => {
+  const f = await fixture(t, { calls: [verify], budgets: { maxDownloadBytes: 0 } });
+  const { revision } = await f.reset();
+  const response = await f.post('/ask', { revision, question: 'verify' });
+  let approvals = 0, pending = '', usage;
+  for await (const data of response.body.pipeThrough(new TextDecoderStream())) {
+    const lines = (pending + data).split('\n');
+    pending = lines.pop();
+    for (const line of lines) {
+      const event = JSON.parse(line);
+      if (event.usage) usage = event.usage;
+      if (!event.approval) continue;
+      const q = event.approval;
+      assert.equal(q.size, content.length);
+      assert.equal(q.usd, content.length / 1e9 * 0.12 + 0.01 / 1000);
+      assert.equal(f.requests.length, approvals + 1);
+      const decide = async (body, headers) => (await f.post('/download-decision', body, headers)).status;
+      const input = { id: q.id, revision, allow: approvals++ === 0 };
+      assert.equal(await decide(input, { authorization: 'Bearer wrong' }), 403);
+      for (const override of [{ revision: 'stale' }, { id: 'other' }, { allow: 1 }, { limit: 1e9 }])
+        assert.equal(await decide({ ...input, ...override }), 409);
+      assert.equal(await decide(input), 204);
+      assert.equal(await decide(input), 409);
+    }
+  }
+  assert.equal(approvals, 2);
+  assert.equal(usage.downloadedBytes, content.length);
+  assert.equal(f.requests.length, 2);
+  assert.match(f.audit(), /"decision":"approved"/);
+  assert.match(f.audit(), /"decision":"declined"/);
+});
+
+test('transfer threshold pauses even below the download limit and disconnect cancels the read', { timeout: 15000 }, async t => {
+  const f = await fixture(t, { calls: [verify], budgets: { transferBytes: 5_000_000 },
+    objects: ['one', 'two'].map(name => ({ name, size: 100_000_000 })) });
+  const { revision } = await f.reset();
+  const response = await f.post('/ask', { revision, question: 'verify' });
+  let received = '';
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    received += chunk;
+    if (received.includes('"approval"')) break;
+  }
+  assert.match(received, /"approval"/);
+  for (let i = 0; i < 50 && !f.audit().includes('"cancelled"'); i++)
+    await new Promise(resolve => setTimeout(resolve, 50));
+  assert.match(f.audit(), /"decision":"cancelled"/);
+  assert.deepEqual(f.requests, ['/']);
+});
+
+test('download estimates use local rates and include nonstandard retrieval', async () => {
+  const { downloadRates, downloadApproval } = await import('../src/download-approval.mjs');
+  assert.throws(() => downloadRates({ S3_EGRESS_USD_PER_GB: '-1' }));
+  const rates = downloadRates({ S3_EGRESS_USD_PER_GB: '0.1', S3_RETRIEVAL_USD_PER_GB: '0.02', S3_GET_USD_PER_1000: '0.002' });
+  const gate = downloadApproval({ rates, audit() {}, region: 'eu-west-1', signal: () => new AbortController().signal,
+    emit({ approval }) {
+      assert.ok(Math.abs(approval.usd - 0.240002) < 1e-9);
+      gate.decide(approval.id, true);
+    } });
+  await gate.request({ storageClass: 'STANDARD_IA', size: 2e9 }, {});
+});

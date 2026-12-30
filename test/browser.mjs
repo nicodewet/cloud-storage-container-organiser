@@ -1,4 +1,7 @@
 import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { fixture, folder, overview, verify, hostile, key, content, credentials } from './fixture.mjs';
 
@@ -29,6 +32,10 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await connect(f);
   await see('s3://demo-bucket/team/');
   await see('fixture may receive');
+  await page.click('section > details summary');
+  await see('0 GB / 1,000 GB');
+  await see('0 GB / 1,100 GB');
+  await page.click('section > details summary');
   assert.equal(f.bodies.length, 0);
   await ask('MARKER count photos');
   await see('Listing current objects');
@@ -65,6 +72,47 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
     for (const secret of [key, content, ...Object.values(credentials), 'CANARY-ERROR-SECRET'])
       assert.ok(!rendered.includes(secret));
   }
+
+  const missionRoot = mkdtempSync(join(tmpdir(), 'browser-mission-'));
+  const mission = await fixture(t, { missionRoot, budgets: { awsBudget: 0, modelBudget: 0 } });
+  t.after(() => rmSync(missionRoot, { recursive: true, force: true }));
+  await connect(mission);
+  await page.click('#scan');
+  await see('Approve one more S3 listing?');
+  assert.equal(mission.requests.length, 0);
+  await page.click('#pause');
+  await page.waitForSelector('#scan:enabled');
+  await page.click('#scan');
+  await see('Approve one more S3 listing?');
+  await page.click('#allow');
+  await see('Listed 4 objects');
+  await page.waitForSelector('#verify:enabled');
+  await ask('Count objects');
+  await see('Approve one more AI request?');
+  await page.click('#allow');
+  await see('Three folders');
+  await page.waitForSelector('#reset:enabled');
+  await page.click('#reset');
+  await see('1 model request');
+  assert.equal(mission.requests.length, 1);
+
+  const priced = await fixture(t, { calls: [verify], budgets: { maxDownloadBytes: content.length },
+    objects: ['one/a', 'two/a'].map(name => ({ name, size: content.length })) });
+  await connect(priced);
+  await page.click('section > details summary');
+  await see('Total transfer');
+  await see('1,100 GB');
+  assert.doesNotMatch(await page.$eval('#usage', el => el.innerText), /Bytes|524288000/);
+  await ask('Verify duplicates');
+  await see('Estimated AWS cost for one read');
+  await see('under US$0.01');
+  assert.equal(priced.requests.length, 2);
+  await page.click('#allow');
+  await see('Three folders');
+  await page.waitForSelector('#question:enabled');
+  assert.equal(priced.requests.length, 3);
+  await page.click('article details:nth-of-type(2) summary');
+  await see('verified_duplicates');
 
   let attempts = 0;
   const blocked = await fixture(t, { api: 'responses', probe: async () => ++attempts === 1

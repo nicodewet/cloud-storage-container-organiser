@@ -11,7 +11,8 @@ system-generated files.
 
 The current release investigates a source bucket. It cannot yet migrate
 files or verify a destination. Use the CLI for reports or the web UI for
-interactive questions. Each builds its own inventory.
+resumable scans, duplicate checks and interactive questions. The CLI and
+web application keep separate inventories.
 
 **AI assessment and web conversation require a working provider API key,
 model access and available API quota.** A key alone does not establish
@@ -43,21 +44,48 @@ npm run web
 Check the terminal for the API result. Open the printed 127.0.0.1 address
 and enter the private code. If access failed, the browser explains the
 impact before you ask a question. Questions are disabled. You can still
-run `npm run scan` in another terminal. Resolve the issue and select
+scan and check duplicates in the browser. Resolve the issue and select
 **Retry API check** once, or restart after changing settings.
 
-Check the displayed bucket, prefix and provider before asking a question.
+Check the bucket, prefix, provider and [cost assumptions](docs/CONFIGURATION.md#web-session).
+The initial spending thresholds are **US$10 for AWS and US$5 for AI**.
+Change them in your private `.env` before starting. The estimates use
+illustrative rates and cannot guarantee your bill.
+
+1. Select **Start scan** to list metadata. The browser shows saved pages,
+   object counts, volume and estimated charges. A first question can also
+   start the scan.
+2. Select **Check for duplicates** to download candidate files for local
+   verification. This can incur substantial transfer charges. Analysis
+   runs in bounded batches. Cross-batch matches remain unknown.
+3. Use **Pause** or close the browser to stop at a checkpoint. Reconnect
+   and resume the scan or checks. **Cancel** ends the active operation and
+   preserves completed evidence. An interrupted file starts again.
+4. Ask about the saved listing. Switch batches when prompted to inspect
+   later pages in a new conversation. Use **Rescan** after source changes
+   to replace saved inventory and verification progress.
+
+Starting a job clears the chat. Inventory metadata and progress are sensitive
+and persist locally under `state/investigations/`.
+
 Questions, relevant history, names, paths and metadata may go to that
 provider. Never enter secrets. Use only `scan` for confidential names.
-AWS charges can apply from the first question.
+AWS charges can apply from the first scan.
 
 Ask “How many objects are under photos/?” using a folder relative to your
 prefix. Follow up with “How large is it?” Expand the tool evidence to check
-the answer and **Session usage and limits** to see cumulative reservations.
+the answer and **Session usage and limits** to see usage in decimal GB
+and remaining constraints. Web sessions allow 1,000 GB of S3 downloads
+within 1,100 GB of total transfer. Charges can accrue before a prompt.
+When duplicate verification would exceed a
+download or transfer threshold, review the estimated cost and choose
+**Allow one read** or **Decline**. Check the [pricing assumptions](docs/CONFIGURATION.md#download-approval)
+before relying on the estimate.
 Only matching SHA-256 sets establish verified duplicates. Read warnings
 before interpreting counts.
 
-**New conversation** clears history, inventory and budgets. Connecting
+**New conversation** clears chat and its session counters. It keeps saved
+inventory, batch verification checkpoints and cumulative spending estimates. Connecting
 from another tab also replaces the conversation. Stop with Ctrl+C before
 changing scope in `.env` and restarting. External provider behaviour still
 awaits [live verification](specs/DELIVERY.md).

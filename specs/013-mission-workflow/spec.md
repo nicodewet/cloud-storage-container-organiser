@@ -117,6 +117,32 @@ exists, show where progress stops. Never simulate success.
   failures. State whether startup stopped or which actions remain available.
   Never display credentials, raw provider errors or an inferred balance.
 
+### Resumable investigation and costs
+
+- **FR-013** Persist inventory pages, the next continuation token, measured
+  counts and volume in protected local storage. Bound page, memory and disk
+  use. A batch limit must not end the scan. Let users inspect subsequent
+  batches with fresh chat context. Identify partial analyses and unknown
+  cross-batch matches. Never equate a finished scan with verified migration.
+- **FR-014** Provide progress, pause, cancel and explicit resume for bulk
+  scanning and duplicate checks. Preserve completed pages and successful
+  hashes for the active verification batch. Closing a browser or restarting
+  must not silently replay a question or approve new work. Reject stale
+  decisions, isolate scopes and guard concurrent writers. Explain when a
+  fresh scan is needed. Preserve cumulative spend on rescan.
+- **FR-015** Configure separate USD thresholds for AWS investigation
+  requests, downloads and retrieval combined, and for model requests.
+  Before dispatch reserve projected costs including retries and failures.
+  Display cumulative estimates and rates. Pause before exceeding a threshold.
+  Require a current authenticated one-use decision showing the operation,
+  increment, projected total, applicable threshold and basis. Rejection,
+  expiry or disconnection cannot permit dispatch. Keep startup probes
+  separately disclosed, metered and bounded (GR-103 through GR-112).
+- **FR-016** Separate per-turn execution, tool and model limits from
+  cumulative chat limits and resumable job safeguards. Keep finite
+  resource limits and configurable request timeouts. Stop stalled attempts
+  without recording a completed page or hash. Show remaining gaps.
+
 ## Non-functional and security requirements
 
 - **NFR-001** Make transitions deterministic for the same validated state
@@ -177,6 +203,19 @@ backend tests. These criteria await implementation and verification.
   unavailable model and timeout. Verify actionable, sanitised messages
   without a false claim of zero credit. Standalone CLI scan makes no
   provider requests.
+
+- [ ] **AC-010** Scan beyond one analysis batch. Switch batches without
+  relisting or carrying chat history. Resume a paginated scan after restart
+  and verify saved totals, cursor privacy and scope isolation.
+- [ ] **AC-011** Pause during duplicate verification. Resume without
+  downloading completed batch members again. Cancel pending work and
+  confirm that incomplete operations do not advance the checkpoint.
+- [ ] **AC-012** With small AWS and AI budgets, inspect costed decisions
+  before dispatch, check acceptance and denial, and verify cumulative
+  estimates survive a new conversation, restart and rescan.
+- [ ] **AC-013** Exercise request timeouts, per-turn and cumulative limits,
+  disk capacity, concurrent ownership and corrupt progress. Verify safe,
+  visible failure and retained checkpoints.
 
 ## Out of scope
 

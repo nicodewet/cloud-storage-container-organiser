@@ -24,8 +24,9 @@ Its durable mission records are separate from the session context in FR-004.
 - **FR-004** Retain relevant conversation, investigation results and limitations
   across turns in one session. Bind the session to one bucket and prefix.
   Starting a new conversation, changing scope or restarting the application
-  must leave the new conversation free of prior context. Cross-restart
-  persistence is unnecessary.
+  must leave the new conversation free of prior chat context. Separately
+  validated inventory and cost records follow SPEC-013 FR-011 and FR-013
+  through FR-016.
 - **FR-005** Let the agent select existing tools to investigate a question,
   reuse applicable evidence and request additional evidence on follow-up.
   Avoid redundant listings and downloads when existing evidence suffices.
@@ -41,6 +42,19 @@ Its durable mission records are separate from the session context in FR-004.
   what may be sent, including user messages, relevant context, names,
   paths and other investigation metadata.
 
+- **FR-009** Show session usage and thresholds with readable labels,
+  decimal GB for data sizes and seconds for execution time. Distinguish
+  reservations from billed usage. Start each web conversation with
+  1,000 GB of download allowance and 1,100 GB of total transfer allowance,
+  including downloads.
+- **FR-010** Before a duplicate verification read would exceed the session
+  download or transfer allowance, pause for explicit human approval. Show
+  the full attempted read size, projected usage, threshold changes, region,
+  estimated incremental USD cost and assumptions covering internet transfer,
+  retrieval and GET requests. Explain exclusions and the effect of declining.
+  Authorise only the displayed attempt. Never accept client-supplied limits.
+  Apply SEC-007 to the decision and preserve other safety limits.
+
 ## Non-functional requirements
 
 - **NFR-001** Reuse the existing investigation components wherever practical.
@@ -53,9 +67,10 @@ Its durable mission records are separate from the session context in FR-004.
 - **NFR-005** Enforce cumulative session budgets for AWS requests including
   retries, network transfers, tool and model calls, tokens and agent execution
   time. Count work from failed turns. Bound memory, context, tool results and
-  temporary storage. Retain applicable [existing limits](../../docs/CONFIGURATION.md#per-run-limits).
+  temporary storage. Apply the documented [web limits](../../docs/CONFIGURATION.md#web-session).
   Document limits and make usage observable. A new turn must neither reset
-  counters nor raise limits. Stop affected work safely on exhaustion.
+  counters nor raise limits. Only explicit approval under FR-010 or SPEC-013 FR-015 permits
+  a bounded increase. Otherwise stop affected work safely on exhaustion.
 
 ## Security requirements
 
@@ -148,6 +163,12 @@ checks without external services (GR-130–GR-131, GR-134–GR-136).
 - [ ] **AC-017** Finish an investigation using synthetic personal data.
   Verify that temporary copies no longer needed are removed.
 
+- [ ] **AC-021** Verify labelled GB usage, cost calculations and a paused
+  read before dispatch for either threshold. Exercise approval, refusal,
+  replay, forged amounts, stale sessions and disconnect. Confirm failed
+  attempts count, subsequent excess attempts need fresh approval and
+  decisions are audited without object names or credentials.
+
 ### Documentation and regression evidence
 
 - [ ] **AC-018** Follow the README from a configured checkout to start the
@@ -166,8 +187,8 @@ checks without external services (GR-130–GR-131, GR-134–GR-136).
 
 ## Out of scope
 
-Dashboards, file explorers, archive investigation, enhanced duplicate
+General dashboards, file explorers, archive investigation, enhanced duplicate
 detection, new unnecessary-file classification, preservation decisions,
-planning, approval and migration are deferred. Existing problem indicators
+planning, manifest approval and migration are deferred. Existing problem indicators
 remain available as evidence. Cloud deployment is outside initial product
 scope.

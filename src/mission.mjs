@@ -1,0 +1,152 @@
+// Durable investigation evidence, separate from temporary agent/chat state.
+import { createHash, randomUUID } from 'node:crypto';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { GuardrailError } from './s3.mjs';
+
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const invalid = () => { throw new GuardrailError('invalid_checkpoint'); };
+const integer = n => Number.isSafeInteger(n) && n >= 0;
+
+export function openMission(root, scope, limits) {
+  const id = digest([scope.bucket, scope.prefix, scope.region, scope.roleArn]);
+  const dir = join(root, id);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const check = (file, directory = false) => {
+    const info = lstatSync(file);
+    if ((directory ? !info.isDirectory() : !info.isFile()) || (info.mode & 0o077) ||
+        info.uid !== process.getuid?.() || info.size > 8388608) invalid();
+  };
+  check(dir, true);
+  const lock = join(dir, 'owner');
+  if (existsSync(lock)) {
+    check(lock);
+    const pid = Number(readFileSync(lock, 'utf8'));
+    if (!integer(pid) || !pid) invalid();
+    try { process.kill(pid, 0); } catch (error) {
+      if (error.code === 'ESRCH') unlinkSync(lock);
+      else throw error;
+    }
+  }
+  writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+  let closed = false;
+  const close = () => {
+    if (!closed && existsSync(lock)) unlinkSync(lock);
+    closed = true;
+  };
+  function write(name, data) {
+    const tmp = join(dir, randomUUID());
+    const body = JSON.stringify({ data, checksum: digest([id, name, data]) });
+    if (Buffer.byteLength(body) > 8388608) invalid();
+    writeFileSync(tmp, body, { mode: 0o600, flag: 'wx', flush: true });
+    renameSync(tmp, join(dir, name));
+  }
+  function read(name) {
+    const path = join(dir, name);
+    check(path);
+    const { data, checksum } = JSON.parse(readFileSync(path, 'utf8'));
+    if (digest([id, name, data]) !== checksum) invalid();
+    return data;
+  }
+  const blank = () => ({ pages: 0, offset: 0, count: 0, bytes: 0, disk: 0, complete: false,
+    verified: 0, nextGroup: 0, skipped: 0, started: Date.now() });
+  let state;
+  let failed = false;
+  function save() {
+    if (failed) throw new GuardrailError('checkpoint_write_failed');
+    try { write('progress', state); }
+    catch {
+      failed = true;
+      throw new GuardrailError('checkpoint_write_failed');
+    }
+  }
+  try {
+    if (!existsSync(join(dir, 'progress'))) {
+      if (readdirSync(dir).some(name => name !== 'owner')) invalid();
+      state = { ...blank(), spend: { aws: 0, model: 0, attempts: 0, calls: 0, downloads: 0 } };
+      save();
+    } else state = read('progress');
+    if (![state.pages, state.offset, state.count, state.bytes, state.disk, state.nextGroup, state.verified,
+      state.skipped, state.started, state.spend.aws, state.spend.model, state.spend.calls, state.spend.attempts, state.spend.downloads].every(integer) ||
+      state.offset > state.pages || typeof state.complete !== 'boolean' || state.disk > limits.inventoryDiskBytes) invalid();
+  } catch (error) { close(); throw error; }
+
+  function summary() {
+    if (failed) return undefined;
+    const { token, ...safe } = state;
+    return safe;
+  }
+  function append(objects, token, complete) {
+    if (!complete && (typeof token !== 'string' || !token || token === state.token || token.length > 16384)) invalid();
+    if (objects.length > 1000 || (!complete && !objects.length)) invalid();
+    const disk = state.disk + Buffer.byteLength(JSON.stringify(objects)) + 256;
+    const bytes = state.bytes + objects.reduce((n, o) => n + o.size, 0);
+    if (disk > limits.inventoryDiskBytes || !integer(bytes)) throw new GuardrailError('inventory_disk_or_size_limit');
+    if (failed) throw new GuardrailError('checkpoint_write_failed');
+    write('page-' + state.pages, objects);
+    Object.assign(state, { pages: state.pages + 1, count: state.count + objects.length, bytes, disk, complete, token });
+    save();
+  }
+  function window(accept, forChat, first = 0) {
+    if (failed) throw new GuardrailError('checkpoint_write_failed');
+    const objects = [];
+    const start = forChat ? first : state.offset;
+    let end = start;
+    while (end < state.pages) {
+      const page = read('page-' + end);
+      if (objects.length + page.length > limits.maxObjects || !page.every(accept)) {
+        if (!objects.length) throw new GuardrailError('inventory_limit_or_unsafe_metadata');
+        break;
+      }
+      objects.push(...page);
+      end++;
+    }
+    return { objects, end, truncated: !state.complete || start > 0 || end < state.pages };
+  }
+  function reset() {
+    const previous = state;
+    state = { ...blank(), spend: state.spend };
+    save();
+    for (let i = 0; i < previous.pages; i++) unlinkSync(join(dir, 'page-' + i));
+    clearHashes();
+  }
+  const hashes = new Map();
+  function clearHashes() {
+    hashes.clear();
+    if (existsSync(join(dir, 'hashes'))) unlinkSync(join(dir, 'hashes'));
+  }
+  function cached(objects) {
+    hashes.clear();
+    const journal = join(dir, 'hashes');
+    if (existsSync(journal)) {
+      check(journal);
+      const known = new Map(objects.map(o => [digest([id, state.offset, o]), o]));
+      for (const line of readFileSync(journal, 'utf8').trimEnd().split('\n')) {
+        if (!/^[a-f0-9]{144}$/.test(line) || digest(line.slice(0, 128)).slice(0, 16) !== line.slice(128)) invalid();
+        const object = known.get(line.slice(0, 64));
+        if (!object) invalid();
+        hashes.set(object.key, line.slice(64, 128));
+      }
+    }
+    return hashes;
+  }
+  function remember(object, hash) {
+    const record = digest([id, state.offset, object]) + hash;
+    appendFileSync(join(dir, 'hashes'), record + digest(record).slice(0, 16) + '\n', { mode: 0o600, flush: true });
+  }
+  function checkpoint(index, result) {
+    state.verified += result.verifiedSets.length;
+    state.skipped += result.unverifiedFiles;
+    state.nextGroup = index + 1;
+    save();
+  }
+  return { close, save, append, window, reset, summary, cached, remember, checkpoint,
+    get state() { return state; },
+    advance(end) {
+      clearHashes();
+      state.offset = end;
+      state.nextGroup = 0;
+      save();
+    },
+  };
+}
