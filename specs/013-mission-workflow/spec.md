@@ -36,14 +36,15 @@ exists, show where progress stops. Never simulate success.
   approved manifest and scope establishes completion. Show its evidence
   and stop. Never infer success from a saved flag, a model response,
   an empty work queue or a completed transfer.
-- **FR-005** Before launch, determine which services the next action needs.
-  For an action requiring the model, including the initial AI assessment,
-  require a configured provider, model, valid credentials and usable quota.
-  Detect availability through a bounded synthetic request after disclosing
-  possible charges and provider use in the launcher. Send no mission data.
-  If the check cannot succeed, apply FR-002. A positive prepaid balance
-  is neither required nor sufficient proof of access. Skip the model check
-  for deterministic work, human review and completed missions.
+- **FR-005** After FR-001 and the completion decision, check model readiness
+  on every web launch, including scan-first and completed missions. Before
+  serving the UI or listing the inventory, disclose the provider and possible
+  charges in the launcher. With valid settings, make one bounded synthetic
+  request using the selected model. Send no mission data. Report missing
+  settings without making a request. Success establishes current access only.
+  If the next action requires a model and readiness fails, apply FR-002.
+  Otherwise allow deterministic work and review with AI actions disabled
+  until a successful recheck.
 - **FR-006** Recheck prerequisites at transitions and before enabling model
   use during a running session. If access fails mid-session, stop affected
   work, preserve progress and show a safe retry path. Distinguish known
@@ -84,6 +85,38 @@ exists, show where progress stops. Never simulate success.
   by SPEC-001 FR-004. Restore validated mission evidence independently.
   Never replay chat as authorisation or reset mission usage on reconnect.
 
+### Startup messages
+
+- **FR-012** Print readiness prominently in the terminal and, if startup
+  continues, show any failure persistently in the authenticated UI before
+  the first action. For confirmed exhaustion, lead with the provider and
+  **No API credit remaining.** Immediately explain the impact on startup
+  and completion using validated mission state. Use the applicable message
+  below, naming the actual next action and first required AI step.
+
+  - **Scan next — You can scan, but you cannot finish the migration.**
+    The scan reads S3 metadata without AI. Planning requires an AI
+    assessment, which cannot run until API credit is restored.
+  - **Assessment next — Startup stopped.** The next required step is
+    AI assessment. Without credit the model cannot assess your inventory,
+    so planning and migration are blocked. Your saved progress is intact.
+  - **Only deterministic work remains — You can continue without credit.**
+    No remaining required step uses AI. Approved transfers and verification
+    can proceed without model access.
+  - **Verified complete — No action required.** The migration has already
+    been verified. You can review the results without API credit.
+
+  State that AI conversation is unavailable in every case. Link to provider
+  billing and explain how to add credit to the account that owns the key.
+  Tell users to relaunch after a blocked startup or retry the check in an
+  open session. Make clear when restoring credit is optional.
+
+  For OpenAI, explain that ChatGPT billing is separate. For ambiguous quota
+  errors say “API quota exhausted. Check API credit and spending limits.”
+  Distinguish authentication, model access, throttling and connectivity
+  failures. State whether startup stopped or which actions remain available.
+  Never display credentials, raw provider errors or an inferred balance.
+
 ## Non-functional and security requirements
 
 - **NFR-001** Make transitions deterministic for the same validated state
@@ -108,7 +141,8 @@ backend tests. These criteria await implementation and verification.
 - [ ] **AC-002** With assessment next, simulate missing settings, bad key,
   unavailable model, exhausted quota and a timeout. Verify safe launch
   failure. Verify successful synthetic access without a balance lookup.
-  With scan or verified completion next, observe zero model calls.
+  With scan or verified completion next, verify a failed readiness check
+  permits deterministic work and no further automatic model calls.
 - [ ] **AC-003** From a fresh scope, reach scan and assessment in the
   browser without CLI commands or typed questions. Verify one listing
   for unchanged evidence, separate facts and interpretation, a targeted
@@ -128,6 +162,21 @@ backend tests. These criteria await implementation and verification.
   approval, unresolved archives, failed verification and fabricated
   completion flags. Repeat end to end under SPEC-012 before claiming
   actual migration completion.
+
+- [ ] **AC-008** Simulate confirmed credit exhaustion with scan next and
+  with assessment next. Verify disclosure before the synthetic request,
+  no mission data transmitted and the FR-012 terminal message before any
+  inventory listing or question. Check the billing link, persistent browser
+  warning and disabled AI actions for scan, and nonzero exit without a
+  listener for assessment. Assert that both messages explain why assessment
+  blocks completion and only the first permits scanning. Repeat with only
+  verification remaining and with a verified mission. Confirm neither
+  requires payment to proceed or review results. Restore access and verify
+  the warning clears.
+- [ ] **AC-009** Simulate ambiguous quota, generic HTTP 429, bad key,
+  unavailable model and timeout. Verify actionable, sanitised messages
+  without a false claim of zero credit. Standalone CLI scan makes no
+  provider requests.
 
 ## Out of scope
 

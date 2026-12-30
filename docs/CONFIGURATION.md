@@ -2,9 +2,9 @@
 
 **Before using assess or web**, confirm that the selected provider account
 can use the model and has available API quota. Check billing and spending
-limits. A valid key does not guarantee usable quota. The current application
-checks settings at startup and discovers provider failures during use.
-Scan requires no provider account.
+limits. A valid key does not guarantee usable quota. Web startup checks access
+with one synthetic request after local configuration checks. The CLI
+scan requires no provider account.
 
 These settings cover the current source-only investigation tools.
 [SPEC-013](../specs/013-mission-workflow/spec.md) defines future mandatory
@@ -39,13 +39,18 @@ Follow [AWS setup](AWS-SETUP.md) to create or check the role. Recheck its policy
 
 ## Web provider errors
 
-If the conversation shows **OpenAI — API quota exhausted**, check the
-[API credit balance](https://platform.openai.com/settings/organization/billing/overview)
+**No API credit remaining** means the provider explicitly reported exhausted
+credit. **API quota exhausted** can also mean a spending limit. For OpenAI,
+check the [API credit balance](https://platform.openai.com/settings/organization/billing/overview)
 and [spending limits](https://platform.openai.com/settings/organization/limits)
-for the organization that owns the API key. ChatGPT billing is separate.
-For a temporary rate limit, wait for the limit to reset. If the provider
-gives no specific cause, the app reports both possibilities. After resolving
-the issue, select **New conversation** and ask again.
+for the organization that owns the key. ChatGPT billing is separate.
+For temporary throttling, wait for the limit to reset.
+
+A failed startup check blocks questions before any S3 listing. After fixing
+billing or connectivity, select **Retry API check**. Startup and the single
+optional retry can each incur API charges. Restart after changing settings
+or exhausting the retry. For an error during conversation, resolve the
+issue and select **New conversation**.
 
 ## Per-run limits
 

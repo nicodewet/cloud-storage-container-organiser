@@ -60,12 +60,58 @@ function checkResponsesStream(data) {
   }
 }
 
-export async function openProvider({ provider, key, limits, usage, sensitive, reserve, signal, audit, checkState, fail }) {
-  const token = randomBytes(32).toString('hex');
+async function requestModel(provider, key, body, signal, responseBytes, send = fetch) {
   const anthropic = provider.api === 'anthropic';
   const endpoint = anthropic ? 'https://api.anthropic.com/v1/messages'
     : provider.api === 'responses' ? 'https://api.openai.com/v1/responses'
     : provider.baseUrl + '/chat/completions'; // injected local test provider
+  const response = await send(endpoint, {
+    method: 'POST', signal, redirect: 'error', body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json', ...(anthropic
+      ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
+      : { authorization: 'Bearer ' + key }) },
+  });
+  if (!response.ok) {
+    if (response.status === 429 || [400, 404].includes(response.status)) {
+      const payload = await boundedBody(response.body, responseBytes);
+      let reason;
+      try { reason = failureReason(JSON.parse(payload)?.error); } catch { /* use HTTP status */ }
+      if (reason) throw new GuardrailError(reason);
+    } else await response.body?.cancel();
+    if ([401, 403].includes(response.status)) throw new GuardrailError('provider_access_denied');
+    if (response.status === 429) throw new GuardrailError('provider_rate_or_quota_limit');
+    if (response.status === 404) throw new GuardrailError('provider_model_unavailable');
+    throw new Error();
+  }
+  return response;
+}
+
+// Separate from conversation budgets. Never send a tool, question or storage scope.
+export async function checkAccess({ provider, key, model, audit, send = fetch }) {
+  const openai = provider.api === 'responses';
+  if (!openai && provider.api !== 'anthropic') throw new Error('Unknown provider');
+  const body = openai ? { model, input: 'Reply OK.', max_output_tokens: 16, store: false }
+    : { model, messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: 16 };
+  if (!/^[a-zA-Z0-9._:-]{1,160}$/.test(model)) return 'provider_model_unavailable';
+  audit('readiness_attempt', { provider: provider.name, inputBytes: Buffer.byteLength(JSON.stringify(body)), maxOutputTokens: 16 });
+  let reason = null;
+  try {
+    const response = await requestModel(provider, key, body, AbortSignal.timeout(10000), 32768, send);
+    const data = JSON.parse(await boundedBody(response.body, 32768));
+    const accepted = openai ? data.status === 'completed' ||
+      (data.status === 'incomplete' && data.incomplete_details?.reason === 'max_output_tokens')
+      : data.type === 'message' && data.role === 'assistant';
+    if (data.error || !accepted) reason = failureReason(data.error) ?? 'provider_failed';
+  } catch (error) {
+    reason = error instanceof GuardrailError ? error.code : 'provider_failed';
+  }
+  audit('readiness_result', { reason });
+  return reason;
+}
+
+export async function openProvider({ provider, key, limits, usage, sensitive, reserve, signal, audit, checkState, fail }) {
+  const token = randomBytes(32).toString('hex');
+  const anthropic = provider.api === 'anthropic';
   const server = createServer(async (req, res) => {
     if (req.method !== 'POST' || req.headers.origin || req.headers.host !== '127.0.0.1:' + server.address().port ||
         (anthropic ? req.headers['x-api-key'] !== token : req.headers.authorization !== 'Bearer ' + token)) {
@@ -92,23 +138,7 @@ export async function openProvider({ provider, key, limits, usage, sensitive, re
       usage.inputReserved += input;
       usage.outputReserved += output;
       audit('provider_attempt', { ...usage });
-      const response = await fetch(endpoint, {
-        method: 'POST', signal: active, redirect: 'error', body: JSON.stringify(body),
-        headers: { 'content-type': 'application/json', ...(anthropic
-          ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
-          : { authorization: 'Bearer ' + key }) },
-      });
-      if (!response.ok) {
-        if (response.status === 429 || response.status === 400) {
-          const payload = await boundedBody(response.body, limits.responseBytes);
-          let reason;
-          try { reason = failureReason(JSON.parse(payload)?.error); } catch { /* use HTTP status */ }
-          if (reason) throw new GuardrailError(reason);
-        } else await response.body?.cancel();
-        if ([401, 403].includes(response.status)) throw new GuardrailError('provider_access_denied');
-        if (response.status === 429) throw new GuardrailError('provider_rate_or_quota_limit');
-        throw new Error();
-      }
+      const response = await requestModel(provider, key, body, active, limits.responseBytes);
       const data = await boundedBody(response.body, limits.responseBytes);
       if (sensitive(data)) throw new GuardrailError('sensitive_response');
       if (provider.api === 'responses') checkResponsesStream(data);

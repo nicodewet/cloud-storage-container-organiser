@@ -16,8 +16,10 @@ interactive questions. Each builds its own inventory.
 **AI assessment and web conversation require a working provider API key,
 model access and available API quota.** A key alone does not establish
 availability. ChatGPT billing is separate from OpenAI API billing.
-The web server can start and list objects before a provider rejects a
-request. Only `npm run scan` works without a model. AWS charges can apply.
+At startup the web app sends one small test request to the selected
+provider. This can incur API charges. No S3 data is sent. The check
+tests current access and cannot measure your remaining balance.
+Use `npm run scan` without a model. AWS charges can apply.
 
 The [planned workflow](specs/013-mission-workflow/spec.md) will require
 two distinct, pre-existing buckets before application startup and guide
@@ -38,11 +40,16 @@ Set the selected provider key in your shell or private `.env` file. After [confi
 npm run web
 ```
 
-Open the printed 127.0.0.1 address in a modern browser and enter the private
-code from the same terminal. Check the displayed bucket, prefix and provider
-before asking a question. Questions, relevant history, names, paths and
-metadata may go to that provider. Never enter secrets. Use only `scan` for
-confidential names. AWS and provider charges can apply from the first question.
+Check the terminal for the API result. Open the printed 127.0.0.1 address
+and enter the private code. If access failed, the browser explains the
+impact before you ask a question. Questions are disabled. You can still
+run `npm run scan` in another terminal. Resolve the issue and select
+**Retry API check** once, or restart after changing settings.
+
+Check the displayed bucket, prefix and provider before asking a question.
+Questions, relevant history, names, paths and metadata may go to that
+provider. Never enter secrets. Use only `scan` for confidential names.
+AWS charges can apply from the first question.
 
 Ask “How many objects are under photos/?” using a folder relative to your
 prefix. Follow up with “How large is it?” Expand the tool evidence to check

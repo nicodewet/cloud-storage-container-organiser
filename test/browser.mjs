@@ -66,6 +66,21 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
       assert.ok(!rendered.includes(secret));
   }
 
+  let attempts = 0;
+  const blocked = await fixture(t, { api: 'responses', probe: async () => ++attempts === 1
+    ? Response.json({ error: { code: 'credit_balance_exhausted' } }, { status: 429 })
+    : Response.json({ status: 'completed' }) });
+  await connect(blocked, 'openai');
+  await see('No API credit remaining');
+  await see('You can still run npm run scan');
+  await see('planning requires an AI assessment');
+  assert.ok(await page.$eval('#question', input => input.disabled));
+  await page.click('#retry');
+  await see('Model access confirmed');
+  await page.waitForSelector('#question:enabled');
+  assert.ok(await page.$eval('#readiness', box => box.hidden));
+  assert.equal(blocked.requests.length, 0);
+
   const quota = await fixture(t, { api: 'responses' });
   const localFetch = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', (url, init) => {

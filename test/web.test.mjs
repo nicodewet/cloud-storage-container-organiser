@@ -331,3 +331,42 @@ for (const [error, reason] of [
   assert.ok(result.trim().split('\n').map(JSON.parse).some(event => event.reason === reason), result);
   assert.doesNotMatch(result + f.audit(), /PRIVATE-DETAIL|UNTRUSTED/);
 });
+
+test('startup quota blocks questions before storage, survives reset and allows one authenticated retry', async t => {
+  const probes = [];
+  const f = await fixture(t, { api: 'responses', probe: async (url, init) => {
+    probes.push({ url, ...init });
+    return Response.json({ error: { code: 'insufficient_quota', message: 'PRIVATE-DETAIL' } }, { status: 429 });
+  } });
+  const first = await f.reset();
+  assert.match(first.warning.title, /quota exhausted/);
+  assert.doesNotMatch(JSON.stringify(first), /No API credit remaining|PRIVATE-DETAIL|CANARY/);
+  const { revision, warning } = await f.reset();
+  assert.deepEqual(warning, first.warning);
+  assert.equal((await f.post('/ask', { revision, question: 'list files' })).status, 400);
+  assert.equal((await f.post('/retry', { revision: first.revision })).status, 400);
+  assert.equal((await f.post('/retry', { revision }, { authorization: 'Bearer invalid' })).status, 403);
+  assert.equal(probes.length, 1);
+  assert.equal(probes[0].url, 'https://api.openai.com/v1/responses');
+  assert.equal(probes[0].redirect, 'error');
+  assert.deepEqual(JSON.parse(probes[0].body), { model: 'fixture', input: 'Reply OK.', max_output_tokens: 16, store: false });
+  assert.equal((await f.post('/retry', { revision })).status, 200);
+  assert.equal((await f.post('/retry', { revision })).status, 400);
+  assert.equal(probes.length, 2);
+  assert.deepEqual(f.requests, []);
+  assert.doesNotMatch(f.audit(), /PRIVATE-DETAIL|CANARY/);
+});
+
+for (const [status, code, title] of [
+  [429, 'unknown', 'API request limited'], [429, 'rate_limit_exceeded', 'Temporary API rate limit'],
+  [401, '', 'API access denied'], [404, 'model_not_found', 'Model unavailable'],
+  [400, 'credit_balance_exhausted', 'No API credit remaining'], [0, '', 'Could not confirm API access'],
+]) test('startup distinguishes ' + title, async t => {
+  const f = await fixture(t, { api: 'anthropic', probe: async () => {
+    if (!status) throw new Error('PRIVATE-DETAIL');
+    return Response.json({ error: { code } }, { status });
+  } });
+  const { warning } = await f.reset();
+  assert.equal(warning.title, 'Anthropic — ' + title + '.');
+  assert.deepEqual(f.requests, []);
+});

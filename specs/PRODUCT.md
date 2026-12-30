@@ -79,6 +79,14 @@ or within one or more archives.
   model-dependent steps. Disclose costs and data sharing before use.
   Deterministic operations and review of verified results must remain
   independent of model billing.
+- **PR-006** At every web launch after mandatory local and bucket checks,
+  report provider readiness before investigation begins, even when a scan
+  comes first. Explicitly tell the user when the provider confirms no API
+  credit remains. State separately whether startup can proceed and whether
+  the mission can finish without credit. Name the first affected mandatory
+  step, why it needs model access and how to restore access. If no required
+  step needs the model, make clear that credit does not block completion.
+  Never infer an empty balance from a generic quota or network error.
 
 See [SPEC-013](013-mission-workflow/spec.md) for startup, recovery and
 workflow acceptance criteria.

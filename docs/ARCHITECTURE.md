@@ -41,6 +41,15 @@ Rules flag empty, system and temporary files, missing extensions, problematic ch
 
 ## Local conversation
 
+The web launcher checks provider access before listening. The check sends
+the model ID and a fixed “Reply OK.” prompt using the same authenticated
+provider transport as the conversation. Each check has a 10 second timeout,
+a 16 token output cap and a 32 KiB response limit. The startup request and
+one authenticated retry per process are audited separately from chat budgets.
+A failed check blocks questions on the server across conversation resets.
+The probe tests request acceptance only. It cannot establish tool support,
+account balance or sufficient quota for an investigation.
+
 [web.mjs](../src/web.mjs) serves a static login shell on an ephemeral IPv4
 loopback port. The terminal code stays in page memory. API requests require
 the matching Host, Origin, bearer code and JSON shape. A fresh revision

@@ -6,12 +6,35 @@ import { pathToFileURL } from 'node:url';
 import { loadSharedConfigFiles } from '@smithy/core/config';
 import { loadConfig, loadModelConfig, WEB_LIMITS } from './config.mjs';
 import { createAudit } from './audit.mjs';
-import { boundedBody } from './provider.mjs';
+import { boundedBody, checkAccess } from './provider.mjs';
 import { investigation } from './investigation.mjs';
 
 const assets = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css']]
   .map(([path, file], i) => [path, { type: ['text/html', 'text/javascript', 'text/css'][i],
     body: readFileSync(new URL('./web/' + file, import.meta.url)) }]));
+
+function startupWarning(provider, reason) {
+  const openai = provider.api === 'responses';
+  const billing = openai ? 'https://platform.openai.com/settings/organization/billing/overview'
+    : 'https://console.anthropic.com/settings/billing';
+  const messages = {
+    provider_credit_balance_exhausted: ['No API credit remaining.', 'Add API credit to the account that owns this key.'],
+    provider_quota_exhausted: ['API quota exhausted.', 'Check API credit and spending limits.'],
+    provider_billing_limit: ['API spending limit reached.', 'Check the account spending limit.'],
+    provider_rate_or_quota_limit: ['API request limited.', 'Wait before retrying. If this persists, check API credit and spending limits.'],
+    provider_rate_limit: ['Temporary API rate limit.', 'Wait for the rate limit to reset.'],
+    provider_access_denied: ['API access denied.', 'Check the API key and permissions. Restart after changing settings.'],
+    provider_model_unavailable: ['Model unavailable.', 'Check MODEL_ID and model access. Restart after changing settings.'],
+  };
+  const [title, action] = messages[reason] ?? ['Could not confirm API access.', 'Check connectivity, model settings and provider status.'];
+  return {
+    title: (openai ? 'OpenAI' : 'Anthropic') + ' — ' + title,
+    impact: 'You can still run npm run scan in another terminal. It reads S3 metadata without AI. ' +
+      'AI conversation and assessment are blocked. You cannot complete the migration because planning requires an AI assessment.',
+    action: action + (openai ? ' ChatGPT billing is separate from OpenAI API billing.' : ''),
+    billing,
+  };
+}
 
 export async function startWeb(options) {
   const { scope, provider, source, key, audit, limits = WEB_LIMITS } = options;
@@ -29,6 +52,20 @@ export async function startWeb(options) {
     /(?:AKIA|ASIA)[A-Z0-9]{16}|sk-[\w-]{12,}|-----BEGIN .*PRIVATE KEY|(?:password|secret|api[_-]?key|token)\s*[:=]\s*\S|bearer\s+\S+/i.test(value);
   const location = 's3://' + scope.bucket + '/' + scope.prefix;
   if (sensitive(location) || sensitive(options.model) || !/^[a-z0-9-]+$/.test(scope.region)) throw new Error();
+  async function readiness() {
+    console.log('Checking ' + provider.name + ' with the model ID and “Reply OK.” API charges may apply. No storage data is sent.');
+    const reason = await checkAccess(options);
+    if (!reason) {
+      console.log('Model access confirmed. Remaining credit is unknown.');
+      return null;
+    }
+    const warning = startupWarning(provider, reason);
+    console.warn([warning.title, warning.impact, warning.action, warning.billing,
+      retried ? 'After resolving the issue, restart npm run web.' : 'After resolving the issue, retry in the browser or restart npm run web.'].join('\n'));
+    return warning;
+  }
+  let retried = false;
+  let warning = options.checkOnStart ? await readiness() : null;
   let chat, active, origin, revision, closing = false;
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 }, async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
@@ -49,6 +86,12 @@ export async function startWeb(options) {
       try { input = JSON.parse(await boundedBody(req, 8192)); } catch { return deny(400); }
       if (!input || typeof input !== 'object' || Array.isArray(input)) return deny(400);
       if (active) return deny(409);
+      if (req.url === '/retry' && warning && !retried && revision && input.revision === revision && Object.keys(input).length === 1) {
+        retried = true;
+        active = readiness();
+        try { warning = await active; } finally { active = null; }
+        return res.end(JSON.stringify({ warning, retried }));
+      }
       if (req.url === '/new' && !Object.keys(input).length) {
         audit('new_conversation');
         active = Promise.resolve(chat?.close());
@@ -56,7 +99,7 @@ export async function startWeb(options) {
         for (const secret of secrets) if (!permanent.has(secret)) secrets.delete(secret);
         revision = randomUUID();
         chat = investigation({ ...options, audit: (event, data) => audit(event, { revision, ...data }), limits, sensitive, protect });
-        return res.end(JSON.stringify({ scope: location, provider: provider.name, revision, limits }));
+        return res.end(JSON.stringify({ scope: location, provider: provider.name, revision, limits, warning, retried }));
       }
       if (req.url === '/end' && chat && input.revision === revision && Object.keys(input).length === 1) {
         audit('conversation_closed', { revision });
@@ -66,7 +109,7 @@ export async function startWeb(options) {
         return res.writeHead(204).end();
       }
       const { question } = input;
-      if (!chat || req.url !== '/ask' || input.revision !== revision || Object.keys(input).length !== 2 ||
+      if (warning || !chat || req.url !== '/ask' || input.revision !== revision || Object.keys(input).length !== 2 ||
           typeof question !== 'string' || !question.trim() || question.length > 2000 || /\p{C}/u.test(question) ||
           sensitive(question)) return deny(400);
       audit('question_accepted', { revision });
@@ -131,7 +174,7 @@ async function main() {
       : 'Set AWS_PROFILE or provide AWS credentials in the launching shell.');
   const audit = createAudit('logs/web-' + randomUUID() + '.jsonl');
   audit('web_start', { limits: WEB_LIMITS });
-  const app = await startWeb({ scope, provider, model, key: process.env[provider.credentials.apiKeyEnv], source, audit });
+  const app = await startWeb({ scope, provider, model, key: process.env[provider.credentials.apiKeyEnv], source, audit, checkOnStart: true });
   console.log('Open', app.origin, '\nLocal access code (keep private)', app.code);
   for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => app.shutdown());
 }

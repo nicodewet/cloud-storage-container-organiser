@@ -7,11 +7,29 @@ The local conversation is implemented. Live external model qualification
 
 ## Next delivery
 
-[SPEC-013](013-mission-workflow/spec.md) is specified, unimplemented and
-unverified. After SPEC-001 qualification, deliver its startup checks and
-guided scan and assessment before SPEC-002. The current web application
-still starts with source-only configuration and waits for a question.
-It does not check destination access, test quota at launch or resume missions.
+[SPEC-013](013-mission-workflow/spec.md) is partially implemented. Web startup
+checks model access before listening and reports failures in the terminal
+and authenticated browser. The current source-only investigator supports
+CLI scanning while AI is blocked. Destination checks, persistent mission
+state, UI scan and assessment, and stage-specific launch decisions remain
+outstanding. Deliver these before SPEC-002.
+
+## Startup diagnostics on 2026-12-30
+
+58 backend tests and the Firefox test passed with synthetic fixtures.
+Tests exercised confirmed credit exhaustion, ambiguous quota, throttling,
+access denial, missing model, connection failure, blocked questions without
+S3 calls, and one authenticated retry. Firefox verified the impact message
+and recovery. SPEC-013 AC-008 remains partial pending mission stages.
+No live provider or AWS calls were made. SPEC-001 AC-020 remains open.
+
+## Local verification on 2026-12-30
+
+All 51 backend tests and the separate Firefox test passed with synthetic
+fixtures on Node 20.20.2. The backend tests required loopback access.
+Firefox timed out on direct launch and passed with the native arm64
+launcher. These results cover local regressions only. AC-020 still
+requires a separately authorised external check.
 
 ## Provider messages on 2026-12-27
 

@@ -14,13 +14,34 @@ async function request(path, data) {
 function busy(value) {
   for (const field of document.querySelectorAll('button,input')) field.disabled = value || (stopped && field.form?.id === 'ask');
 }
+function showReadiness({ warning, retried }) {
+  stopped = Boolean(warning);
+  $('#readiness').hidden = !warning;
+  if (!warning) return;
+  $('#readiness h2').textContent = warning.title;
+  $('#impact').textContent = warning.impact;
+  $('#remedy').textContent = warning.action;
+  $('#readiness a').href = warning.billing;
+  $('#retry').hidden = retried;
+  $('#retryHelp').textContent = retried ? 'After resolving the issue, restart npm run web.' :
+    'After resolving the issue, retry once. This synthetic request may incur API charges.';
+}
+$('#retry').onclick = async () => {
+  busy(true);
+  status('Checking API access…');
+  try {
+    showReadiness(await (await request('/retry', { revision })).json());
+    status(stopped ? '' : 'Model access confirmed.');
+  } catch { status('Could not retry. Restart npm run web.'); }
+  finally { busy(false); }
+};
 async function reset() {
   busy(true);
   try {
     const info = await (await request('/new', {})).json();
     revision = info.revision;
     provider = info.provider === 'openai' ? 'OpenAI' : info.provider === 'anthropic' ? 'Anthropic' : 'Model provider';
-    stopped = false;
+    showReadiness(info);
     $('#scope').textContent = info.scope;
     $('#privacy').textContent = info.provider + ' may receive your messages, relevant conversation, names, paths and investigation metadata. File contents stay local. Keep secrets out of questions.';
     $('article').replaceChildren();
