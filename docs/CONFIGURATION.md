@@ -1,5 +1,15 @@
 # Assessment configuration
 
+**Before using assess or web**, confirm that the selected provider account
+can use the model and has available API quota. Check billing and spending
+limits. A valid key does not guarantee usable quota. The current application
+checks settings at startup and discovers provider failures during use.
+Scan requires no provider account.
+
+These settings cover the current source-only investigation tools.
+[SPEC-013](../specs/013-mission-workflow/spec.md) defines future mandatory
+source and destination checks. The current read role covers only the source.
+
 After [installing dependencies](DEVELOPMENT.md), create the Git-ignored configuration file in the project root if it does not already exist.
 
 ```bash

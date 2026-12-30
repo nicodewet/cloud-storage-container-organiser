@@ -60,6 +60,29 @@ or within one or more archives.
 
 ## Product Capabilities
 
+### Mission workflow
+
+- **PR-001** Require an existing source bucket and a distinct, existing
+  destination bucket before starting the web application. Fail closed if
+  identity, access or other required prerequisites cannot be established.
+- **PR-002** At startup and after each action, determine whether current
+  evidence proves completion against the product success criteria. Otherwise
+  resume the next permitted step or explain exactly what blocks it.
+- **PR-003** Provide the full workflow through the browser. Require a
+  current scan and evidence-based AI assessment before planning. Enforce
+  prerequisites in the backend. Guide the conversation towards resolving
+  evidence gaps and human decisions without requiring users to devise prompts.
+- **PR-004** Preserve validated mission progress independently of chat
+  history. Reuse evidence only within its valid scope and invalidate
+  dependent decisions and approvals when supporting inputs change.
+- **PR-005** Require working model access and available API quota for
+  model-dependent steps. Disclose costs and data sharing before use.
+  Deterministic operations and review of verified results must remain
+  independent of model billing.
+
+See [SPEC-013](013-mission-workflow/spec.md) for startup, recovery and
+workflow acceptance criteria.
+
 ### Conversational Interaction
 
 Provide an interactive conversational interface through which

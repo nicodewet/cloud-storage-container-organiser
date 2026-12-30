@@ -5,6 +5,14 @@ The local conversation is implemented. Live external model qualification
 (AC-020) remains outstanding. [Product requirements](PRODUCT.md) and
 [mandatory guardrails](GUARDRAILS.md) continue to apply.
 
+## Next delivery
+
+[SPEC-013](013-mission-workflow/spec.md) is specified, unimplemented and
+unverified. After SPEC-001 qualification, deliver its startup checks and
+guided scan and assessment before SPEC-002. The current web application
+still starts with source-only configuration and waits for a question.
+It does not check destination access, test quota at launch or resume missions.
+
 ## Provider messages on 2026-12-27
 
 51 backend tests and the separate Firefox check passed locally. Synthetic
@@ -96,12 +104,13 @@ scripted local model. See [reproduction instructions](../docs/DEVELOPMENT.md#loc
 
 ## Approved roadmap
 
-Identifiers are stable. Only SPEC-001 has a feature specification. Later features are approved for the roadmap and await individual specifications. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
+Identifiers are stable. SPEC-001 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
 
 | ID | Outcome | Depends on |
 | --- | --- | --- |
 | SPEC-001 | Local, protected multi-turn investigation with existing tools, evidence, progress and errors | CLI assessor |
-| SPEC-002 | Reusable logical inventory with source identity, provenance, mixed and unknown types, coverage gaps and cumulative usage accounting | CLI assessor |
+| [SPEC-013](013-mission-workflow/spec.md) | Validate both buckets and required services before startup, resume mission state, guide UI scan and assessment and enforce prerequisites | SPEC-001 |
+| SPEC-002 | Extend mission checkpoints with persistent logical inventory, source identity, provenance, mixed and unknown types, coverage gaps, evidence invalidation and cumulative usage accounting | SPEC-013 |
 | SPEC-003 | Recursive ZIP/ZIP64 investigation and safe selective entry reads. Preserve packaged documents intact, track sizes, integrity and unresolved contents | SPEC-002 |
 | SPEC-004 | Extend nested investigation to TAR, GZIP, TAR.GZ, 7z, RAR and discovered formats with bounded sequential processing where needed | SPEC-003 |
 | SPEC-005 | Global deterministic duplicate verification across standalone and nested files, archives, trees and backups. Identify partial overlap, unique content, context and potential savings | SPEC-002, SPEC-003 |
@@ -112,5 +121,7 @@ Identifiers are stable. Only SPEC-001 has a feature specification. Later feature
 | SPEC-010 | Human review and explicit approval bound to immutable manifest digest, source scope and destination. Block conflicts and unresolved decisions, invalidate changed approvals | SPEC-009 |
 | SPEC-011 | Separately permissioned, deterministic execution into a distinct, pre-provisioned bucket. Recheck approval and source identity, copy or recursively extract approved files, preserve metadata where practical and prevent overwrites. Support progress, cancellation and idempotent recovery | SPEC-010, SPEC-003 and applicable format readers |
 | SPEC-012 | Verify integrity and reconcile every operation and exclusion against the manifest. Confirm verified retained equivalents, no archive containers and actual storage change. Report failures and block completion on unresolved archives or unmet checks | SPEC-009, SPEC-011 |
+
+Each subsequent feature must expose its prerequisites, evidence, blockers and next action to SPEC-013. SPEC-012 must verify the full workflow including restart after completion.
 
 Format extensions feed the same inventory and downstream checks. Unsupported archives remain explicit blockers to completion. Never copy them intact. Migration remains incomplete until SPEC-012 verifies the result.

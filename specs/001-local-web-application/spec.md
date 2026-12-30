@@ -11,6 +11,9 @@ read access, in-memory inventory, deterministic analysis, six investigation
 tools, OpenWorker harness, usage controls and audit logging. No later roadmap
 feature is a prerequisite.
 
+[SPEC-013](../013-mission-workflow/spec.md) extends this initial interface.
+Its durable mission records are separate from the session context in FR-004.
+
 ## Functional requirements
 
 - **FR-001** Provide a browser conversation showing the current investigation

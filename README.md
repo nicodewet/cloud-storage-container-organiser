@@ -7,13 +7,30 @@ system-generated files.
 
 **The source bucket must remain unchanged.**
 
+## What works today
+
+The current release investigates a source bucket. It cannot yet migrate
+files or verify a destination. Use the CLI for reports or the web UI for
+interactive questions. Each builds its own inventory.
+
+**AI assessment and web conversation require a working provider API key,
+model access and available API quota.** A key alone does not establish
+availability. ChatGPT billing is separate from OpenAI API billing.
+The web server can start and list objects before a provider rejects a
+request. Only `npm run scan` works without a model. AWS charges can apply.
+
+The [planned workflow](specs/013-mission-workflow/spec.md) will require
+two distinct, pre-existing buckets before application startup and guide
+you from scan and assessment through approval, migration and verification.
+The current release has no destination setting.
+
 ## Getting Started
 
 1. [Install dependencies and run the tests](docs/DEVELOPMENT.md).
 2. [Configure the scope and review privacy and limits](docs/CONFIGURATION.md).
 3. [Set up or check the read-only IAM role](docs/AWS-SETUP.md).
 
-## Local conversation
+## Interactive investigation
 
 Set the selected provider key in your shell or private `.env` file. After [configuration](docs/CONFIGURATION.md#web-session), run
 
