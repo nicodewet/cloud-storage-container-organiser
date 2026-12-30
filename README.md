@@ -87,8 +87,8 @@ before interpreting counts.
 **New conversation** clears chat and its session counters. It keeps saved
 inventory, batch verification checkpoints and cumulative spending estimates. Connecting
 from another tab also replaces the conversation. Stop with Ctrl+C before
-changing scope in `.env` and restarting. External provider behaviour still
-awaits [live verification](specs/DELIVERY.md).
+changing scope in `.env` and restarting. The [live OpenAI check](specs/DELIVERY.md#live-openai-verification-on-2026-12-30)
+verified a tool-based question and follow-up using synthetic storage.
 
 ## CLI usage
 

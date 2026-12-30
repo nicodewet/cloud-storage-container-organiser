@@ -1,9 +1,22 @@
 # Delivery status
 
-**[SPEC-001, Local Web Application](001-local-web-application/spec.md) is incomplete.**
-The local conversation is implemented. Live external model qualification
-(AC-020) remains outstanding. [Product requirements](PRODUCT.md) and
-[mandatory guardrails](GUARDRAILS.md) continue to apply.
+**[SPEC-001, Local Web Application](001-local-web-application/spec.md) is complete.**
+All 21 acceptance criteria have recorded evidence. SPEC-013 remains in progress.
+
+## Live OpenAI verification on 2026-12-30
+
+AC-020 passed in the authorised [synthetic check](../docs/DEVELOPMENT.md#manual-openai-check-ac-020).
+The authenticated local web API used OpenWorker and the configured live
+OpenAI provider. The storage transport served one complete synthetic listing.
+
+| Turn | Tool evidence | Model answer |
+| --- | --- | --- |
+| ZIP count and size | Filtered storage overview measured 2 objects and 2,250,000 bytes | 2 ZIP files totalling 2.25 MB |
+| Percentage of storage represented by “they” | Overall storage overview measured 3,000,000 bytes across 3 objects | 75%, correctly using the previous ZIP total |
+
+Four provider calls and two tool calls completed across the two turns.
+The model identified the current-version coverage limitation. No live AWS
+requests, personal inventory or migration operations were involved.
 
 ## Web session allowances
 
@@ -42,7 +55,7 @@ a conversation test. It did not recur in the sequential reruns.
 
 The estimate uses [configurable planning assumptions](../docs/CONFIGURATION.md#download-approval).
 No live pricing or account billing data was verified. The web spending
-approval path now also covers listings and model requests. AC-020 remains open.
+approval path now also covers listings and model requests.
 
 ## Next delivery
 
@@ -63,15 +76,14 @@ Tests exercised confirmed credit exhaustion, ambiguous quota, throttling,
 access denial, missing model, connection failure, blocked questions without
 S3 calls, and one authenticated retry. Firefox verified the impact message
 and recovery. SPEC-013 AC-008 remains partial pending mission stages.
-No live provider or AWS calls were made. SPEC-001 AC-020 remains open.
+No live provider or AWS calls were made.
 
 ## Local verification on 2026-12-30
 
 All 51 backend tests and the separate Firefox test passed with synthetic
 fixtures on Node 20.20.2. The backend tests required loopback access.
 Firefox timed out on direct launch and passed with the native arm64
-launcher. These results cover local regressions only. AC-020 still
-requires a separately authorised external check.
+launcher. These results cover local regressions only.
 
 ## Provider messages on 2026-12-27
 
@@ -83,11 +95,10 @@ No additional live provider call was made for these checks.
 
 ## Live synthetic check on 2026-12-27
 
-AC-020 remains unverified. The authorised ZIP question listed three
+This earlier attempt did not verify AC-020. The authorised ZIP question listed three
 synthetic objects locally. OpenAI reported insufficient quota on the
 first request, before any agent tool ran. No AWS requests were sent.
-The follow-up was skipped. After API quota is restored, repeat the
-[manual check](../docs/DEVELOPMENT.md#manual-openai-check-ac-020).
+The follow-up was skipped. The later authorised check passed.
 
 ## Stream failure diagnostics on 2026-12-27
 
@@ -95,7 +106,7 @@ The latest reported run received a provider failure event before any tool
 ran. The original code was unavailable. Added fixed categories for known
 stream errors and a [synthetic OpenAI check](../docs/DEVELOPMENT.md#manual-openai-check-ac-020).
 All 47 offline tests passed, including the synthetic server with a scripted
-Responses stream and checks for redaction of unknown errors. AC-020 remains open.
+Responses stream and checks for redaction of unknown errors.
 
 ## Web investigation checks on 2026-12-27
 
@@ -107,7 +118,7 @@ inventory, invalid filters and sanitised terminal reasons.
 
 The original live stop occurred before any tool call. Its recorded reason
 cannot distinguish a limit from another failure. The live cause remains
-unverified pending a separately authorised synthetic-data run (AC-020).
+unverified for that earlier attempt.
 
 ## Provider default on 2026-12-27
 
@@ -145,12 +156,13 @@ scripted local model. See [reproduction instructions](../docs/DEVELOPMENT.md#loc
 | AC-017 | Passed. Reset, end, disconnect and shutdown checks left no session or scratch directory. |
 | AC-018 | Verified in two parts. Documented production command and login shell smoke-tested with synthetic settings. Firefox completed the question and follow-up against the same server with injected fixtures. No real credentials used. |
 | AC-019 | Passed. Automated runs recorded above. |
-| AC-020 | **Unverified.** Requires separate authorisation for an external provider with synthetic storage. Record a redacted tool result and contextual follow-up before closing the feature. |
+| AC-020 | Passed on 2026-12-30. See the live OpenAI verification above. |
+| AC-021 | Passed with synthetic fixtures and Firefox. See session usage and download approvals above. |
 
 ## Remaining limits
 
-- No live AWS, external model, IAM changes or migrations. Scripted replies
-  cannot establish model accuracy, tool selection quality or live API compatibility.
+- No live AWS, IAM changes or migrations. Live model evidence covers only
+  the two OpenAI questions above. Anthropic remains unverified live.
 - One local conversation at a time. Web credentials must resolve locally. Startup now checks both shared AWS files and reports missing model settings by name.
   See [configuration](../docs/CONFIGURATION.md#web-session) for cumulative
   reservations, workload bounds and temporary storage polling. These tests do

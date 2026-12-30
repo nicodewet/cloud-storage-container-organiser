@@ -113,57 +113,57 @@ Use synthetic inventories, mocked AWS services and a local scripted provider.
 Run the existing regression suite and the following positive and negative
 checks without external services (GR-130–GR-131, GR-134–GR-136).
 
-- [ ] **AC-001** Start locally using the documented command. A browser opens
+- [x] **AC-001** Start locally using the documented command. A browser opens
   the conversation and shows the fixture scope. The default listener accepts
   only loopback connections.
-- [ ] **AC-002** Submit a question. The scripted provider receives it through
+- [x] **AC-002** Submit a question. The scripted provider receives it through
   the harness and its reply appears in the conversation.
-- [ ] **AC-003** Request a folder count from a fixture with a known answer.
+- [x] **AC-003** Request a folder count from a fixture with a known answer.
   Observe the existing tool call, its result in the model request and the
   matching figure and evidence in the displayed answer.
-- [ ] **AC-004** Ask about a folder, then refer to it indirectly. The second
+- [x] **AC-004** Ask about a folder, then refer to it indirectly. The second
   turn retains the folder and previous findings, obtains a new detail through
   a tool and does not repeat the inventory listing.
-- [ ] **AC-005** Seed a unique context marker. In separate cases start a new
+- [x] **AC-005** Seed a unique context marker. In separate cases start a new
   conversation, change scope or restart. The marker appears in neither the
   new view nor its model requests.
-- [ ] **AC-006** Delay listing and a tool response. Observe progress during
+- [x] **AC-006** Delay listing and a tool response. Observe progress during
   each delay and confirm that earlier messages remain accessible.
-- [ ] **AC-007** Simulate truncated listing, denied object reads and provider
+- [x] **AC-007** Simulate truncated listing, denied object reads and provider
   failure separately. Each case shows the affected scope or operation and
   the limitation without claiming complete results.
-- [ ] **AC-008** Exercise a known count, a hash match, a suspected folder
+- [x] **AC-008** Exercise a known count, a hash match, a suspected folder
   match and an unreadable candidate. Check that the displayed evidence
   distinguishes measurement, verification, inference and uncertainty.
-- [ ] **AC-009** Check that disclosure precedes the first provider request.
+- [x] **AC-009** Check that disclosure precedes the first provider request.
   Inspect captured requests with synthetic secrets and file contents.
   Only the intended authentication mechanism receives the provider key.
   No secret or raw content enters model context or tool results.
-- [ ] **AC-010** Trigger an error containing a credential marker. Inspect
+- [x] **AC-010** Trigger an error containing a credential marker. Inspect
   browser traffic, rendered output, logs and any reports for absence of
   the marker and backend credentials.
-- [ ] **AC-011** Attempt writes, out-of-scope reads and unregistered tools
+- [x] **AC-011** Attempt writes, out-of-scope reads and unregistered tools
   through the investigation path. Verify rejection before dispatch.
-- [ ] **AC-012** Send unauthorised local requests, forged cross-site requests,
+- [x] **AC-012** Send unauthorised local requests, forged cross-site requests,
   unexpected host values and invalid user or tool inputs directly. Each
   case is rejected without exposing data or starting investigation work.
-- [ ] **AC-013** Supply hostile filenames and model replies containing active
+- [x] **AC-013** Supply hostile filenames and model replies containing active
   markup and instructions. No script runs, external resource loads or
   additional permissions result.
-- [ ] **AC-014** Use small budgets across multiple turns including a failed
+- [x] **AC-014** Use small budgets across multiple turns including a failed
   turn and retries. For each cumulative limit, verify retained usage, an
   observable incomplete state and no further affected work after exhaustion.
   Direct requests cannot raise the approved thresholds.
-- [ ] **AC-015** Exercise oversized context, tool output, memory and temporary
+- [x] **AC-015** Exercise oversized context, tool output, memory and temporary
   storage workloads. Verify bounded handling and visible loss of coverage
   whenever evidence must be omitted.
-- [ ] **AC-016** Inspect protected audit records for tool outcomes, denied
+- [x] **AC-016** Inspect protected audit records for tool outcomes, denied
   requests and exhausted limits. Verify that an unauthorised client cannot
   read session data or alter audit records.
-- [ ] **AC-017** Finish an investigation using synthetic personal data.
+- [x] **AC-017** Finish an investigation using synthetic personal data.
   Verify that temporary copies no longer needed are removed.
 
-- [ ] **AC-021** Verify labelled GB usage, cost calculations and a paused
+- [x] **AC-021** Verify labelled GB usage, cost calculations and a paused
   read before dispatch for either threshold. Exercise approval, refusal,
   replay, forged amounts, stale sessions and disconnect. Confirm failed
   attempts count, subsequent excess attempts need fresh approval and
@@ -171,14 +171,14 @@ checks without external services (GR-130–GR-131, GR-134–GR-136).
 
 ### Documentation and regression evidence
 
-- [ ] **AC-018** Follow the README from a configured checkout to start the
+- [x] **AC-018** Follow the README from a configured checkout to start the
   application, open the browser and ask a question and follow-up.
-- [ ] **AC-019** Record a passing run of the existing regression suite and
+- [x] **AC-019** Record a passing run of the existing regression suite and
   the automated checks above.
 
 ### Live model integration verification
 
-- [ ] **AC-020** In a separate authorised check, use a configured external
+- [x] **AC-020** In a separate authorised check, use a configured external
   provider with synthetic storage data. Ask a question requiring a tool
   and a contextual follow-up. Confirm genuine model replies against the
   tool evidence and record a redacted result. No live AWS access is needed.
