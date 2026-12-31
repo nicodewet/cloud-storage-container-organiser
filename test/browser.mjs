@@ -154,7 +154,7 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await see('rule temporary');
   assert.equal(guided.requests.length, requestsBeforeExplore);
   await page.click('#buildPlan');
-  await see('Planning blocked');
+  await see('Manifest available for review with blockers');
   await see('uncertain classification requires resolution');
   await page.waitForSelector('#planningItems input');
   await see('2 verified matching sets');

@@ -122,8 +122,8 @@ $('#exploreMore').addEventListener('click', async () => {
 $('#buildPlan').addEventListener('click', async () => {
   try {
     const result = await (await request('/plan', {revision, updates:[]})).json();
-    $('#planningStatus').textContent = `${result.totals.occurrences} occurrences accounted for · ${result.totals.preserve} retained · ${result.totals.excluded} excluded · ${gb(result.totals.destinationBytes)} estimated expanded destination size · ${result.ready ? 'Ready for manifest specification' : 'Planning blocked'}`;
-    $('#createManifest').hidden = !result.ready;
+    $('#planningStatus').textContent = `${result.totals.occurrences} occurrences accounted for · ${result.totals.preserve} retained · ${result.totals.excluded} excluded · ${result.totals.unresolved} unresolved · ${gb(result.totals.destinationBytes)} estimated expanded destination size · ${result.ready ? 'Ready for manifest generation' : result.manifestEligible ? 'Manifest available for review with blockers' : 'Planning blocked'}`;
+    $('#createManifest').hidden = !result.manifestEligible;
     $('#planningBlockers').replaceChildren();
     for (const blocker of result.blockers) { const li = document.createElement('li'); li.textContent = blocker.code.replaceAll('_',' '); $('#planningBlockers').append(li); }
     $('#planningItems').replaceChildren();
@@ -144,7 +144,7 @@ $('#createManifest').addEventListener('click', async () => {
     if (!response.ok) throw new Error();
     const result=await response.json();
     currentManifestDigest=result.digest; manifestPageNumber=0;
-    $('#manifestStatus').textContent=`Manifest v${result.schemaVersion} · ${result.total} occurrences · SHA-256 ${result.digest} · ${gb(result.totals.destinationExpandedBytes)} expanded destination estimate · cost estimate unavailable`;
+    $('#manifestStatus').textContent=`Manifest v${result.version} · ${result.total} occurrences · SHA-256 ${result.digest} · ${gb(result.totals.destinationExpandedBytes)} expanded destination estimate · ${result.readyForApproval ? 'ready for approval' : result.totals.unresolved+' unresolved, '+result.blockers.length+' blockers, approval blocked'} · cost estimate unavailable`;
     $('#manifestItems').replaceChildren();
     for(const item of result.items){const li=document.createElement('li');li.textContent=`${item.originalPath} → ${item.destinationKey ?? item.operation} · ${item.operation}`;$('#manifestItems').append(li);}
     $('#manifestMore').hidden=!result.more;
@@ -303,8 +303,9 @@ function showMission(m) {
         (m.global?.incomplete ? 'Coverage remains incomplete. ' : '') + (m.recheck ? 'AWS listing charges may apply during validation.' : '')],
       verify: ['4 · Compare', 'Find duplicates across all files', ''],
       complete: ['Verified complete', 'No further action required', 'Integrity and accounting verified against the approved manifest ' + (m.reconciliation?.digest ?? '')],
-      manifest: ['6 · Manifest', 'Review the deterministic manifest', 'The plan is ready. Generate and review its immutable, read-only manifest before the separate approval step.'],
+      manifest: ['6 · Manifest', 'Review the deterministic manifest', 'The plan is complete. Generate and review its immutable, read-only manifest, including unresolved items, before the separate approval step.'],
       approval: ['7 · Approval', 'Manifest ready for approval', 'The manifest is saved and bound to this scope. The explicit approval step is not implemented yet. No migration has run.'],
+      manifest_blocked: ['6 · Manifest review', 'Resolve manifest blockers', 'The manifest is saved for review. Unresolved occurrences block approval. Resolve them in the plan and generate a new manifest.'],
       reconcile: ['Verify', 'Reconciliation required', 'Verify retained files and exclusions before completing the migration.'],
       blocked: ['5 · Review', 'Planning is blocked', 'Review the findings below. Planning is not yet available. No files have been excluded or moved.'],
     };

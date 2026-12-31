@@ -8,8 +8,11 @@ export function nextAction(state, downstream) {
   if ((state.formats?.done ?? 0) < extra) return 'formats';
   if (!state.global && (state.count !== undefined || state.offset < state.pages)) return 'verify';
   if (state.global && !state.classification) return 'classify';
+  if (state.planning?.manifestEligible) {
+    if (!state.manifest) return 'manifest';
+    return state.manifest.unresolved || state.manifest.blockers?.length ? 'manifest_blocked' : 'approval';
+  }
   if (state.classification?.incomplete || state.classification?.totals.review.count) return 'blocked';
-  if (state.planning?.ready) return state.manifest ? 'approval' : 'manifest';
   if (state.global?.incomplete || state.skipped || !downstream) return 'blocked';
   const { manifest, approval, reconciliation } = downstream;
   if (!manifest?.digest || !manifest.scope || manifest.scope !== downstream.scope ||

@@ -60,7 +60,9 @@ test('manifest accounts archive directory entries as structure without copy oper
   for(const path of ['/scan','/assess','/archives','/verify','/classify']) await (await f.post(path,{revision})).text();
   const plan=await (await f.post('/plan',{revision,updates:[]})).json();
   assert.equal(plan.ready,true,JSON.stringify(plan.blockers));
-  const manifest=await (await f.post('/manifest',{revision})).json();
+  const response=await f.post('/manifest',{revision});
+  assert.equal(response.status,200,await response.clone().text());
+  const manifest=await response.json();
   assert.equal(manifest.totals.logicalOccurrences,4);
   assert.equal(manifest.totals.directories,1);
   assert.equal(manifest.totals.archiveContainers,1);
@@ -98,4 +100,42 @@ test('manifest unnecessary-file exclusion carries its deterministic rule evidenc
   const excluded=canonical.manifest.occurrences.find(item=>item.occurrenceId===file.id);
   assert.equal(excluded.operation,'exclude_classified_unnecessary');
   assert.deepEqual(excluded.evidence.at(-1),{kind:'deterministic-classification',rule:'finder'});
+});
+
+test('complete unresolved plan generates reviewable manifest but remains blocked from approval', async t => {
+  const missionRoot=mkdtempSync(join(tmpdir(),'manifest-unresolved-'));
+  t.after(()=>rmSync(missionRoot,{recursive:true,force:true}));
+  const f=await fixture(t,{missionRoot,destination:'target-demo',calls:[overview,null],objects:[{name:'notes.txt',size:12}]});
+  const {revision}=await f.reset();
+  for(const path of ['/scan','/assess','/verify','/classify']) await (await f.post(path,{revision})).text();
+  const initial=await (await f.post('/plan',{revision,updates:[]})).json();
+  const plan=await (await f.post('/plan',{revision,updates:[{id:initial.items[0].id,disposition:'unresolved'}]})).json();
+  assert.equal(plan.complete,true);
+  assert.equal(plan.ready,false);
+  assert.equal(plan.manifestEligible,true);
+  const manifest=await (await f.post('/manifest',{revision})).json();
+  assert.equal(manifest.readyForApproval,false,JSON.stringify(manifest));
+  assert.equal(manifest.totals.unresolved,1);
+  const canonical=await (await f.post('/manifest-canonical',{revision,digest:manifest.digest})).json();
+  assert.equal(canonical.manifest.occurrences[0].operation,'unresolved');
+  const resumed=await f.reset();
+  assert.equal(resumed.mission.next,'manifest_blocked');
+});
+
+test('unreadable nested archive is an unresolved manifest occurrence with its failure reason', async t => {
+  const missionRoot=mkdtempSync(join(tmpdir(),'manifest-gap-'));
+  t.after(()=>rmSync(missionRoot,{recursive:true,force:true}));
+  const payload=zip([{name:'nested.rar',body:'not an archive'}]);
+  const f=await fixture(t,{missionRoot,destination:'target-demo',calls:[overview,null],objects:[{name:'backup.zip',size:payload.length}],objectData:()=>payload});
+  const {revision}=await f.reset();
+  for(const path of ['/scan','/assess','/archives','/formats','/verify','/classify']) await (await f.post(path,{revision})).text();
+  const plan=await (await f.post('/plan',{revision,updates:[]})).json();
+  assert.equal(plan.complete,true,JSON.stringify(plan.blockers));
+  assert.equal(plan.ready,false);
+  assert.equal(plan.manifestEligible,true,JSON.stringify(plan.blockers));
+  const manifest=await (await f.post('/manifest',{revision})).json();
+  const entry=manifest.items.find(item=>item.operation==='unresolved');
+  assert.ok(entry);
+  assert.equal(entry.unresolvedReason,'unsupported_archive');
+  assert.equal(manifest.readyForApproval,false);
 });

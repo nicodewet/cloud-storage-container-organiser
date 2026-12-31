@@ -56,9 +56,11 @@ The plan is stored with a checkpoint basis and rebuilt when evidence changes.
 The browser displays disposition counts, blockers and the first 100 editable
 mappings. It performs no storage writes.
 
-The focused synthetic planning integration test passes. The full suite was
-run, but its output was truncated before the final TAP summary. No cloud
-writes or live provider calls were made for planning.
+Planning now distinguishes a complete plan that can produce a reviewable
+manifest from a ready plan that can proceed to approval. Unresolved
+dispositions and uncertain classifications remain visible in the manifest
+and block approval. Structural archive failures are recorded with their
+saved failure reason. No cloud writes or live provider calls are made.
 
 SPEC-008 remains **incomplete**. Planning does not yet implement configurable
 storage and migration cost estimates, agent-led contextual questions and
@@ -69,43 +71,30 @@ increment alone.
 
 ## [SPEC-009](009-deterministic-migration-manifest/spec.md) · Deterministic migration manifest
 
-An initial deterministic manifest path is implemented behind an authenticated
-backend gate. It requires a ready current plan, accounts for logical
+The deterministic manifest path is implemented behind an authenticated
+backend gate. It requires a complete current plan, accounts for logical
 occurrences and listed roots, records dispositions and evidence, canonicalizes
 the proposal, computes a SHA-256 digest, persists a private version, and
 serves bounded review pages. Repeated generation reuses the matching digest.
 The manifest route does not call S3 or approve execution.
 
-The backend regression suite and focused planning, manifest and explorer
-integration tests pass. They verify deterministic digest reuse, canonical export, changed retained mappings
-creating a new digest and version, stale review-page rejection, and no extra
-storage or provider calls. ZIP directory and nested archive entries are
-represented as non-copying structure records. Corrupted private manifest
-artifacts are rejected. Canonical output is capped at 3 MiB before its
-private artifact is stored. Syntax checks and `git diff --check` pass.
+Backend coverage verifies deterministic digest reuse and canonical export,
+version changes, stale review rejection, source rechecks, exclusion evidence,
+ZIP structure accounting, bounded pages, private-artifact corruption
+rejection, and a 3 MiB artifact size limit. The full backend suite passes
+122 tests. Both Firefox 162 workflows pass with `puppeteer-core` 24.31.0.
+They exercise the explorer and generate and review a manifest containing an
+unresolved item, with no additional storage request for manifest generation.
+No live cloud writes or provider calls were used for these checks.
 
-The Firefox 162 workflow test passes with `puppeteer-core` 24.31.0. It
-exercises the SPEC-007 explorer interaction and verifies no additional
-storage requests. No live cloud writes or provider calls were used for this
-test.
-
-Backend tests verify root-byte reconciliation, duplicate and unnecessary
-exclusion evidence, ZIP directory and nested archive-container accounting,
-canonical sorting, bounded pages, private-artifact corruption rejection,
-version changes, and restart gating pending source recheck. A separate
-Firefox test creates and reviews a ready manifest and confirms generation
-adds no S3 request. The backend suite and both Firefox workflow tests pass.
-No approval or destination operation is implemented.
-
-SPEC-009 has one unresolved specification conflict. FR-001 permits generation
-only from a complete and ready SPEC-008 plan. SPEC-008 blocks readiness for
-unresolved decisions, while SPEC-009 FR-003 and FR-005 require unresolved
-items to be represented as manifest occurrences and operations. The current
-implementation follows FR-001 and reports blockers before manifest creation,
-so those unresolved-item manifest records are unreachable. Cost estimates
-are explicitly unavailable because migration pricing assumptions are not
-configured. Human resolution of the FR-001 versus FR-003/FR-005 conflict is
-needed before marking SPEC-009 complete.
+The manifest includes unresolved occurrences and exposes blockers in both
+the API and browser review. Approval remains blocked until a revised plan
+and manifest resolve them. Canonical JSON, digest reuse and versioning,
+bounded review pages, persisted checksum validation, source and scope
+rechecks, archive structure accounting, and unavailable cost-estimate
+labeling are covered by synthetic tests. Cost estimates remain unavailable
+because migration pricing assumptions are not configured. SPEC-009 is
+implemented. No approval or destination operation is implemented.
 
 ## [SPEC-004](004-archive-formats/spec.md) and [SPEC-005](005-global-duplicates/spec.md)
 

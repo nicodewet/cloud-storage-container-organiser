@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { logicalInventory } from './global.mjs';
+import { planningInventory } from './planning.mjs';
 import { GuardrailError } from './s3.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -21,10 +22,10 @@ function archivePath(entries,index) {
 export const canonicalManifest = manifest => JSON.stringify(stable(manifest));
 
 export function generateManifest(mission, scope, plan) {
-  if (!mission || mission.state.stale || mission.recheck || !plan || plan.version !== 1 || !plan.complete || !plan.ready ||
-      plan.blockers.length || plan.basis !== createHash('sha256').update(JSON.stringify([mission.state.fingerprint,mission.state.global,mission.state.classification,mission.state.formats,mission.state.zip])).digest('hex'))
+  if (!mission || mission.state.stale || mission.recheck || !plan || plan.version !== 1 || !plan.complete || !plan.manifestEligible ||
+      plan.basis !== createHash('sha256').update(JSON.stringify([mission.state.fingerprint,mission.state.global,mission.state.classification,mission.state.formats,mission.state.zip])).digest('hex'))
     throw new GuardrailError('manifest_prerequisite_unmet');
-  const files = logicalInventory(mission);
+  const files = planningInventory(mission);
   if (Object.keys(plan.items).length !== files.length || files.some(file=>!plan.items[file.key]))
     throw new GuardrailError('manifest_accounting_incomplete');
   const byRef = new Map(files.map(file=>[JSON.stringify(file.ref),file.key]));
@@ -60,14 +61,21 @@ export function generateManifest(mission, scope, plan) {
       entryReference: file.ref.slice(1), expandedSize: file.size,
       integrity: file.hash ? { algorithm:'SHA-256',verified:true } : { verified:false },
       operation, destinationKey: operation.startsWith('exclude_') || operation === 'unresolved' ? null : row.destinationPath,
+      unresolvedReason: file.issue ?? row.unresolvedReason ?? null,
       disposition, rationale: row.rationale,
       evidence: [file.hash ? 'verified-content-hash' : 'saved-logical-inventory', ...exclusionEvidence] };
   }).sort((a,b)=>a.occurrenceId.localeCompare(b.occurrenceId));
-  let zipIndex=0;
+  let zipIndex=0,formatIndex=0;
   const directories=[],containers=[];
+  const unresolvedContainerReasons=new Map();
   for(let page=0;page<mission.state.pages;page++) for(const root of mission.logicalPage(page)) {
+    if(root.type==='archive') { mission.evidence('formats',formatIndex++); continue; }
     if(root.type!=='zip') continue;
     const report=mission.evidence('zip',zipIndex++);
+    for(const [index,entry] of report.entries.entries()) if(entry.issue==='unsupported_archive') {
+      const extra=mission.evidence('formats',formatIndex++);
+      if(extra.issue) unresolvedContainerReasons.set(`${root.id}:${index}`,extra.issue);
+    }
     for(const [index,entry] of report.entries.entries()) if(entry.type==='marker' || entry.type==='zip' || entry.type==='archive') {
       const occurrenceId=hash(JSON.stringify([root.id,index,entry.type]));
       const entryPath=[root.path,...archivePath(report.entries,index)].join('/');
@@ -78,12 +86,11 @@ export function generateManifest(mission, scope, plan) {
         destinationKey:null,evidence:['saved-archive-entry']};
       if(entry.type==='marker') directories.push({...record,operation:'directory_structure',disposition:'implicit-directory',
         rationale:'Directory structure is represented by mapped child files.'});
-      else containers.push({...record,operation:'source_archive_container',disposition:'container-only',
-        rationale:'Archive containers are accounted for as source containers and are never copied.'});
+      else if(!unresolvedContainerReasons.has(`${root.id}:${index}`)) containers.push({...record,operation:'source_archive_container',disposition:'container-only',
+          rationale:'Archive containers are accounted for as source containers and are never copied.'});
     }
   }
   items.push(...directories,...containers);
-  items.sort((a,b)=>a.occurrenceId.localeCompare(b.occurrenceId));
   items.sort((a,b)=>a.occurrenceId.localeCompare(b.occurrenceId));
   const roots = [];
   for (let page=0; page<mission.state.pages; page++) for (const root of mission.logicalPage(page))
@@ -102,7 +109,7 @@ export function generateManifest(mission, scope, plan) {
     .sort((a,b)=>a.stage.localeCompare(b.stage)||a.reason.localeCompare(b.reason));
   const body = { schemaVersion:1, scope:{source:{bucket:scope.bucket,prefix:scope.prefix,owner:scope.owner,region:scope.region},
     destination:{bucket:scope.destination,owner:scope.destinationOwner,region:scope.destinationRegion}}, roots, occurrences:items,
-    gaps, estimates:{sourceBytes:mission.state.bytes,destinationExpandedBytes:plan.totals.destinationBytes,
+    gaps, blockers:plan.blockers.map(item=>item.code), estimates:{sourceBytes:mission.state.bytes,destinationExpandedBytes:plan.totals.destinationBytes,
       cost:{available:false,reason:'No configured migration pricing assumptions.'}}, totals:{sourceObjects:roots.length,
       logicalOccurrences:items.length,directories:directories.length,archiveContainers:containers.length,preserved:items.filter(x=>x.operation.startsWith('copy_')||x.operation.startsWith('extract_')).length,
       excluded:items.filter(x=>x.operation.startsWith('exclude_')).length,unresolved:items.filter(x=>x.operation==='unresolved').length,
@@ -118,5 +125,7 @@ export function manifestPage(manifest, page) {
   if (start > manifest.occurrences.length) throw new GuardrailError('invalid_manifest_page');
   return { digest:manifest.digest,version:manifest.version,schemaVersion:manifest.schemaVersion,page,pageSize,total:manifest.occurrences.length,
     more:start+pageSize<manifest.occurrences.length,totals:manifest.totals,estimates:manifest.estimates,
+    readyForApproval:manifest.totals.unresolved===0 && !(manifest.blockers?.length),
+    blockers:[...(manifest.blockers??[]),...(manifest.totals.unresolved?['unresolved_occurrences_remain']:[])],
     roots:page===0?manifest.roots:undefined,items:manifest.occurrences.slice(start,start+pageSize) };
 }

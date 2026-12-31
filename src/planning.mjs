@@ -5,6 +5,34 @@ import { GuardrailError } from './s3.mjs';
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const blocker = reason => ({ code: reason });
 
+function entryParts(entries,index) {
+  const parts=[];
+  while(index!==null){const entry=entries[index];if(!entry||parts.length>5)throw new GuardrailError('invalid_checkpoint');parts.unshift(entry.path);index=entry.parent;}
+  return parts;
+}
+
+export function planningInventory(mission) {
+  const files=logicalInventory(mission);
+  let source=0,zip=0,format=0;
+  for(let page=0;page<mission.state.pages;page++) for(const root of mission.logicalPage(page)) {
+    if(root.type==='zip') {
+      const report=mission.evidence('zip',zip++);
+      for(const [index,entry] of report.entries.entries()) if(entry.issue) {
+        const parts=[root.path,...entryParts(report.entries,index)];
+        if(entry.issue==='unsupported_archive') {
+          const extra=mission.evidence('formats',format++);
+          if(extra.issue) files.push({root,parts,size:entry.size??0,ref:[source,index,null],key:digest([root.id,index,null]),hash:null,issue:extra.issue});
+        } else files.push({root,parts,size:entry.size??0,ref:[source,index,null],key:digest([root.id,index,null]),hash:null,issue:entry.issue});
+      }
+    } else if(root.type==='archive') {
+      const report=mission.evidence('formats',format++);
+      if(report.issue) files.push({root,parts:[root.path],size:root.source.size,ref:[source,null,null],key:digest([root.id,null,null]),hash:null,issue:report.issue});
+    }
+    source++;
+  }
+  return files;
+}
+
 function evidenceBlockers(state) {
   const out = [];
   if (!state.complete) out.push(blocker('scan_incomplete'));
@@ -28,7 +56,7 @@ export function makePlan(mission, options = {}) {
   if ((state.classification?.totals?.review?.count ?? 0) > 0) blockers.push(blocker('uncertain_classification_requires_resolution'));
   if ((state.global?.unknown ?? 0) > 0) blockers.push(blocker('duplicate_candidates_unverified'));
   const existing = mission.planningRecord?.();
-  const inventory = logicalInventory(mission);
+  const inventory = planningInventory(mission);
   const saved = existing?.items ?? {};
   const items = inventory.map(file => {
     const id = file.key;
@@ -38,9 +66,10 @@ export function makePlan(mission, options = {}) {
       metadata: { modified: file.modified ?? file.root.source?.modified ?? null,
         storageClass: file.root.source?.storageClass ?? null },
       destinationPath: prior?.destinationPath ?? file.parts.join('/'),
-      disposition: prior?.disposition ?? (file.parts.length > 1 ? 'extract-preserve' : 'preserve'),
-      rationale: prior?.rationale ?? 'Preserve by default until supported evidence and user context justify a change.',
-      evidence: file.hash ? 'verified-content-hash' : 'inventory-metadata' };
+      disposition: prior?.disposition ?? (file.issue ? 'unresolved' : file.parts.length > 1 ? 'extract-preserve' : 'preserve'),
+      rationale: prior?.rationale ?? (file.issue ? `Unresolved archive evidence: ${file.issue}` : 'Preserve by default until supported evidence and user context justify a change.'),
+      evidence: file.issue ? 'unresolved-archive-evidence' : file.hash ? 'verified-content-hash' : 'inventory-metadata',
+      unresolvedReason: file.issue };
   });
   const updates = options.updates ?? [];
   if (!Array.isArray(updates) || updates.length > 100 || updates.some(u => !u || typeof u !== 'object' ||
@@ -96,7 +125,12 @@ export function makePlan(mission, options = {}) {
     conflicts, totals: { occurrences: items.length, preserve: items.filter(i => ['preserve','extract-preserve'].includes(i.disposition)).length,
       excluded: items.filter(i => i.disposition.startsWith('exclude-')).length, unresolved: items.filter(i => i.disposition === 'unresolved').length,
       destinationBytes: bytes, sourceBytes: state.bytes }, blockers, complete: items.length === inventory.length,
-    ready: items.length === inventory.length && blockers.length === 0, basis: digest([state.fingerprint,state.global,state.classification,state.formats,state.zip]) };
+    ready: items.length === inventory.length && blockers.length === 0,
+    manifestEligible: items.length === inventory.length && blockers.every(item=>[
+      'uncertain_classification_requires_resolution','duplicate_candidates_unverified','unresolved_dispositions',
+      'duplicate_coverage_incomplete','classification_coverage_incomplete'
+    ].includes(item.code)),
+    basis: digest([state.fingerprint,state.global,state.classification,state.formats,state.zip]) };
   mission.savePlanning(plan);
   return { ...plan, items: items.map(({id,...item}) => ({id,...item})) };
 }

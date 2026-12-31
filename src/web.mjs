@@ -157,7 +157,7 @@ export async function startWeb(options) {
         if (!chat || input.revision !== revision || !mission || mission.recheck || Object.keys(input).length !== 1) return deny(409);
         const plan = mission.planningRecord?.();
         if (!plan) return res.writeHead(409, {'content-type':'application/json'}).end(JSON.stringify({blockers:[{code:'planning_record_missing'}]}));
-        if (!plan.ready) return res.writeHead(409, {'content-type':'application/json'}).end(JSON.stringify({blockers:plan.blockers}));
+        if (!plan.manifestEligible) return res.writeHead(409, {'content-type':'application/json'}).end(JSON.stringify({blockers:plan.blockers}));
         try {
           const candidate = generateManifest(mission,scope,plan);
           const planDigest = createHash('sha256').update(JSON.stringify(plan)).digest('hex');

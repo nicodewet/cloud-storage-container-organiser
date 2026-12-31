@@ -3,7 +3,8 @@
 ## Objective and dependencies
 
 Create a versioned, human-readable and machine-readable manifest from a
-complete, ready SPEC-008 plan. The manifest precisely accounts for every
+complete current SPEC-008 plan, including one with unresolved items. The
+manifest precisely accounts for every
 source object and discovered logical occurrence and can be consumed by a
 deterministic executor without further model reasoning. Depends on SPEC-008
 and validated evidence from SPEC-001 through SPEC-007. SPEC-010 owns review
@@ -11,11 +12,12 @@ and approval. SPEC-009 does not approve or execute migration.
 
 ## Functional requirements
 
-- **FR-001** Generate a manifest only from a current, complete and ready
-  planning record bound to the validated source bucket, prefix, owner and
-  region and designated destination bucket, owner and region. Enforce the
+- **FR-001** Generate a manifest from a current and complete planning record
+  bound to the validated source bucket, prefix, owner and region and
+  designated destination bucket, owner and region. Enforce the
   prerequisite in the backend. Reject stale, missing, corrupt or incomplete
-  plan evidence.
+  plan evidence. A complete plan may contain unresolved items and need not be
+  ready for approval.
 - **FR-002** Produce deterministic JSON and a human-readable rendering from
   the same canonical manifest data. Define a schema version and canonical
   ordering for roots, logical occurrences, operations, evidence references,
@@ -71,7 +73,8 @@ and approval. SPEC-009 does not approve or execute migration.
   generated artifact.
 - **FR-012** Expose the current manifest version, digest, completeness and
   blockers to SPEC-013. A manifest with unresolved occurrences or incomplete
-  accounting cannot advance to SPEC-010 approval.
+  accounting must remain blocked from SPEC-010 approval. Resolving blockers
+  requires a changed plan and a newly generated manifest.
 
 ## Non-functional and security requirements
 

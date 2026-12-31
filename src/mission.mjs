@@ -249,7 +249,7 @@ export function openMission(root, scope, limits) {
     const version = (state.manifest?.version ?? 0) + 1;
     const data = { ...manifest, version };
     storeEvidence('manifest-' + version, data);
-    state.manifest = { digest:manifest.digest,version,planDigest };
+    state.manifest = { digest:manifest.digest,version,planDigest,unresolved:manifest.totals?.unresolved ?? 0 };
     save();
     return state.manifest;
   }

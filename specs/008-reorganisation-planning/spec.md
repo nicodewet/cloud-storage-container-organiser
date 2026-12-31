@@ -70,8 +70,11 @@ to either bucket or claim migration completion.
   destination changes or relevant rule changes must invalidate affected
   mappings and recommendations and any downstream manifest or approval.
 - **FR-012** Expose the current planning status, evidence, blockers and next
-  action to SPEC-013. Permit SPEC-009 manifest creation only from a complete
-  and ready plan. Do not produce or approve a manifest in SPEC-008.
+  action to SPEC-013. Permit SPEC-009 manifest creation from a complete,
+  current plan even when it contains unresolved dispositions. Such a
+  manifest is reviewable but cannot advance to approval until blockers are
+  resolved and a new ready plan is generated. Do not approve a manifest in
+  SPEC-008.
 
 ## Non-functional and security requirements
 

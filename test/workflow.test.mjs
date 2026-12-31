@@ -80,6 +80,14 @@ test('only current matching reconciliation can complete a simulated downstream m
     assert.match(startupWarning({ api: 'responses' }, 'provider_credit_balance_exhausted', step).impact, /without credit/);
 });
 
+test('a complete manifestable plan advances despite unresolved classification and keeps approval blocked', () => {
+  const state = { complete:true, assessment:{}, offset:1, pages:1,
+    classification:{totals:{review:{count:1}}}, planning:{manifestEligible:true} };
+  assert.equal(nextAction(state), 'manifest');
+  state.manifest = { unresolved:1, blockers:['uncertain_classification_requires_resolution'] };
+  assert.equal(nextAction(state), 'manifest_blocked');
+});
+
 test('changed source after restart invalidates assessment before reuse', async t => {
   const opt = settings(t);
   const f = await fixture(t, { ...opt, calls: [overview, null] });
