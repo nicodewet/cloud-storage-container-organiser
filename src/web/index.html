@@ -70,6 +70,13 @@
 <p id="planningStatus" role="status"></p><ul id="planningBlockers"></ul>
 <p id="planningAssumptions"></p>
 <ol id="planningItems"></ol><button id="savePlan" type="button" hidden>Save planning changes</button>
+<button id="suggestPlan" type="button" hidden>Ask the agent to suggest an organisation</button>
+<p id="suggestionStatus" role="status"></p>
+<section id="planningSuggestion" hidden aria-labelledby="planningSuggestionTitle">
+<h3 id="planningSuggestionTitle">Agent suggestions · review before applying</h3>
+<p id="suggestionScope"></p><ul id="suggestedFolders"></ul><ol id="suggestedMappings"></ol><div id="planningQuestions"></div>
+<details id="planningContextDetails" hidden><summary>Saved planning context from your answers</summary><ol id="planningContext"></ol></details>
+</section>
 <button id="createManifest" type="button" hidden>Create deterministic manifest</button>
 <p id="manifestStatus" role="status"></p><ol id="manifestItems"></ol><button id="manifestMore" type="button" hidden>More manifest entries</button>
 <section id="migrationApproval" hidden aria-labelledby="migrationApprovalTitle">

@@ -54,7 +54,13 @@ destination paths, detects normalized key collisions, and rejects exclusions
 without matching verified duplicate or confident classification evidence.
 The plan is stored with a checkpoint basis and rebuilt when evidence changes.
 The browser displays disposition counts, blockers and the first 100 editable
-mappings. It performs no storage writes. Configurable planning estimates now
+mappings. A separate `storage-planner-v1` agent suggests folders and mapping
+paths for at most those first 100 occurrences. The backend validates every
+reference and path; the model cannot set dispositions. The agent can ask
+specific bounded questions and explain how an answer informs organization.
+Answers are checkpointed as user context separately from storage evidence and
+are passed to the next refinement. The browser allows reviewing and applying
+individual suggested paths. It performs no storage writes. Configurable planning estimates now
 separate compressed source reads, expanded destination bytes, one time
 retrieval/transfer/GET/PUT assumptions and monthly destination Standard
 storage. The same assumptions and estimates are bound into the review
@@ -66,13 +72,13 @@ dispositions and uncertain classifications remain visible in the manifest
 and block approval. Structural archive failures are recorded with their
 saved failure reason. No cloud writes or live provider calls are made.
 
-SPEC-008 remains **incomplete**. The cost estimate slice passed the complete
-127-test backend suite and both Firefox manifest review/approval checks.
-Planning still lacks agent-led contextual questions and answers, full editing
-beyond the first 100 visible mappings, comprehensive restart/invalidation and
-hostile-model tests, and complete SPEC-013 workflow integration. The LLM does
-not yet produce or iteratively refine a complete target organisation plan.
-No acceptance criteria should be marked complete from this increment alone.
+SPEC-008 remains **incomplete**. The cost-estimate and agent-planning
+increments passed the 128-test backend suite and all three Firefox manifest
+and planning question/answer checks. Its recommendations currently cover only the
+first 100 occurrences. Planning still needs full editing and iterative
+recommendations across every occurrence, comprehensive restart/invalidation
+and hostile-model tests, and complete SPEC-013 workflow integration. No
+acceptance criteria should be marked complete from this increment alone.
 
 ## [SPEC-009](009-deterministic-migration-manifest/spec.md) · Deterministic migration manifest
 

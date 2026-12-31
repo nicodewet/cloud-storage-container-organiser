@@ -93,7 +93,13 @@ request and cost counters.
 
 The [planning module](../src/planning.mjs) produces deterministic occurrence
 mappings from validated logical inventory and current comparison and
-classification evidence. The [manifest module](../src/manifest.mjs)
+classification evidence. The `storage-planner-v1` agent can return bounded,
+validated folder and destination-path suggestions for the first 100 planned
+occurrences. Suggestions cannot set dispositions. Specific questions include
+their purpose and affected occurrence IDs; answers are checkpointed as user
+planning context and supplied separately on the next refinement. The
+suggestions and answers remain bound to current plan evidence. The
+[manifest module](../src/manifest.mjs)
 canonicalizes a ready plan, computes a SHA-256 digest and stores a private
 versioned artifact through the mission checkpoint. Authenticated routes can
 review bounded pages. Review exposes the digest, scope, evidence and mappings.
@@ -101,8 +107,10 @@ The authenticated approval route accepts only the active revision and exact
 digest, then persists a checksummed approval record bound to the plan and
 source/destination identity. Plan, evidence and manifest changes invalidate
 approval. Restart requires source recheck. Generation, review and approval
-do not perform destination requests or execute migration. Cost estimates are
-explicitly unavailable until pricing assumptions are configured.
+do not perform destination requests or execute migration. Cost estimates use
+the configured illustrative source read, retrieval, transfer, request and
+destination storage assumptions; unresolved dispositions keep the estimate
+incomplete.
 
 ### ZIP inspection
 

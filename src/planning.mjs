@@ -33,6 +33,59 @@ export function planningInventory(mission) {
   return files;
 }
 
+const validKey = value => typeof value === 'string' && value.length > 0 && value.length <= 1024 &&
+  !value.startsWith('/') && !value.includes('\\') && !value.split('/').some(part => !part || part === '.' || part === '..') && !/[\p{C}]/u.test(value);
+
+export function planningPrompt(plan) {
+  const allItems = Array.isArray(plan.items) ? plan.items : Object.entries(plan.items).map(([id,item]) => ({id,...item}));
+  const rows = allItems.slice(0, 100).map(({ id, sourcePath, destinationPath, size, archived, evidence, metadata }) =>
+    ({ id, sourcePath, currentDestination: destinationPath, size, archived, evidence, metadata }));
+  return JSON.stringify({ task: 'Suggest a logical destination folder structure and destination path improvements for the reviewed occurrences.',
+    scope: { occurrencesProvided: rows.length, totalOccurrences: plan.totals.occurrences,
+      truncated: rows.length < plan.totals.occurrences }, occurrences: rows,
+    userContext: plan.userContext ?? [],
+    rules: ['Suggestions only. Do not change dispositions or exclude any occurrence.',
+      'Use only provided occurrence IDs. Do not claim facts beyond supplied evidence.',
+      'Ask a user question only when its answer would resolve a concrete grouping, naming or preservation-context uncertainty.',
+      'Return strict JSON with keys folders, mappings, questions. No markdown.'] });
+}
+
+export function validatePlanningSuggestion(plan, output) {
+  let value;
+  try { value = JSON.parse(output); } catch { throw new GuardrailError('invalid_planning_suggestion'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(key => !['folders','mappings','questions'].includes(key)) ||
+      !Array.isArray(value.folders) || value.folders.length > 50 ||
+      !Array.isArray(value.mappings) || value.mappings.length > 100 ||
+      !Array.isArray(value.questions) || value.questions.length > 10) throw new GuardrailError('invalid_planning_suggestion');
+  const allItems = Array.isArray(plan.items) ? plan.items : Object.entries(plan.items).map(([id,item]) => ({id,...item}));
+  const ids = new Set(allItems.slice(0, 100).map(item => item.id));
+  const text = (input, max) => typeof input === 'string' && input.length > 0 && input.length <= max && !/[\p{C}]/u.test(input);
+  const occurrences = input => Array.isArray(input) && input.length > 0 && input.length <= 100 &&
+    input.every(id => typeof id === 'string' && ids.has(id)) && new Set(input).size === input.length;
+  const folders = value.folders.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).some(key => !['path','rationale','occurrenceIds'].includes(key)) ||
+        !validKey(row.path) || !text(row.rationale, 1000) || !occurrences(row.occurrenceIds)) throw new GuardrailError('invalid_planning_suggestion');
+    return { path: row.path, rationale: row.rationale, occurrenceIds: row.occurrenceIds };
+  });
+  const mappings = value.mappings.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).some(key => !['id','destinationPath','rationale'].includes(key)) ||
+        typeof row.id !== 'string' || !ids.has(row.id) || !validKey(row.destinationPath) || !text(row.rationale, 1000))
+      throw new GuardrailError('invalid_planning_suggestion');
+    return { id: row.id, destinationPath: row.destinationPath, rationale: row.rationale };
+  });
+  const questions = value.questions.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).some(key => !['id','question','why','occurrenceIds'].includes(key)) ||
+        !/^[a-z0-9-]{1,64}$/.test(row.id) || !text(row.question, 500) || !text(row.why, 500) || !occurrences(row.occurrenceIds))
+      throw new GuardrailError('invalid_planning_suggestion');
+    return { id: row.id, question: row.question, why: row.why, occurrenceIds: row.occurrenceIds };
+  });
+  if (new Set(questions.map(row => row.id)).size !== questions.length) throw new GuardrailError('invalid_planning_suggestion');
+  if (new Set(mappings.map(row => row.id)).size !== mappings.length) throw new GuardrailError('invalid_planning_suggestion');
+  return { version: 1, folders, mappings, questions, scopeCount: Math.min(allItems.length, 100),
+    totalCount: allItems.length, truncated: allItems.length > 100, at: Date.now() };
+}
+
 function evidenceBlockers(state) {
   const out = [];
   if (!state.complete) out.push(blocker('scan_incomplete'));
@@ -140,7 +193,9 @@ export function makePlan(mission, options = {}) {
   const plan = { version: 1, items: Object.fromEntries(items.map(({id,...item}) => [id,item])),
     conflicts, totals: { occurrences: items.length, preserve: items.filter(i => ['preserve','extract-preserve'].includes(i.disposition)).length,
       excluded: items.filter(i => i.disposition.startsWith('exclude-')).length, unresolved: items.filter(i => i.disposition === 'unresolved').length,
-      destinationBytes: bytes, sourceBytes: state.bytes }, estimates: { cost }, blockers, complete: items.length === inventory.length,
+      destinationBytes: bytes, sourceBytes: state.bytes }, estimates: { cost },
+    userContext: existing?.userContext ?? [], suggestion: updates.length ? null : existing?.suggestion ?? null,
+    blockers, complete: items.length === inventory.length,
     ready: items.length === inventory.length && blockers.length === 0,
     manifestEligible: items.length === inventory.length && blockers.every(item=>[
       'uncertain_classification_requires_resolution','duplicate_candidates_unverified','unresolved_dispositions',

@@ -8,14 +8,14 @@ Finish with a concise Markdown report: summary, storage utilisation, folder stru
 Support each claim with figures from tools. Say what is unknown. Assess the current state only; do not claim to have changed anything.`;
 
 /** Opens a fresh caller-owned agent session. `provider` is a harness model provider definition. */
-export async function openAgent({ tools, stateDir, provider, model, limits, instructions = INSTRUCTIONS }) {
+export async function openAgent({ tools, stateDir, provider, model, limits, instructions = INSTRUCTIONS, name }) {
   // The Rust runtime gets an allowlisted environment, which excludes AWS_* variables.
   const harness = await Harness.start({ stateDir, sandbox: 'off' });
   try {
     await harness.setModelProvider(provider);
     await harness.registerTools({ namespace: 'storage', tools });
     const agent = harness.createAgent({
-      name: instructions === INSTRUCTIONS ? 'storage-assessor-v2' : 'storage-chat-v2',
+      name: name ?? (instructions === INSTRUCTIONS ? 'storage-assessor-v2' : 'storage-chat-v2'),
       instructions,
       defaultModel: { provider: provider.name, name: model },
       tools: Object.keys(tools).map(name => `storage.${name}`),

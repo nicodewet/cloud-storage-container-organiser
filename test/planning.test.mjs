@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fixture, overview } from './fixture.mjs';
 import { zip } from './zip-fixture.mjs';
+import { validatePlanningSuggestion } from '../src/planning.mjs';
 
 test('planning accounts for occurrences, blocks unsupported decisions and detects key collisions', async t => {
   const missionRoot = mkdtempSync(join(tmpdir(), 'planning-'));
@@ -63,6 +64,44 @@ test('planning accounts for occurrences, blocks unsupported decisions and detect
   assert.equal((await f.post('/approve',{revision,digest:replacement.digest})).status,409);
   assert.equal(f.requests.length,3);
   assert.doesNotMatch(f.audit(),/photos\/a.jpg/);
+});
+
+test('agent suggestions are validated, persisted separately and use contextual answers on refinement', async t => {
+  const missionRoot=mkdtempSync(join(tmpdir(),'planning-agent-'));
+  t.after(()=>rmSync(missionRoot,{recursive:true,force:true}));
+  let occurrenceId;
+  const suggestion=call=>call>=5 ? JSON.stringify({folders:[],mappings:[{id:occurrenceId,destinationPath:'x',rationale:'bad',disposition:'exclude-duplicate'}],questions:[]}) : JSON.stringify({folders:[{path:'projects/alpha',rationale:'The source path groups this occurrence under a project.',occurrenceIds:[occurrenceId]}],
+    mappings:[{id:occurrenceId,destinationPath:'projects/alpha/notes.txt',rationale:'Preserve the source occurrence under the proposed project folder.'}],
+    questions:[{id:'project-purpose',question:'Should alpha be grouped with the other project material?',why:'This determines whether the target uses a shared project folder.',occurrenceIds:[occurrenceId]}]});
+  const f=await fixture(t,{missionRoot,destination:'target-demo',calls:[overview,null],reply:suggestion,objects:[{name:'alpha/notes.txt',size:12}]});
+  const {revision}=await f.reset();
+  for(const path of ['/scan','/assess','/verify','/classify']) await (await f.post(path,{revision})).text();
+  const initial=await (await f.post('/plan',{revision,updates:[]})).json();
+  occurrenceId=initial.items[0].id;
+  const response=await f.post('/plan-suggest',{revision});
+  assert.equal(response.status,200,await response.clone().text());
+  const events=(await response.text()).trim().split('\n').map(line=>JSON.parse(line));
+  const saved=events.find(event=>event.planning)?.planning;
+  assert.equal(saved.suggestion.mappings[0].id,initial.items[0].id);
+  assert.equal(saved.items[initial.items[0].id].disposition,'preserve');
+  assert.ok(f.bodies.at(-1).includes('alpha/notes.txt'));
+  const answered=await f.post('/planning-answer',{revision,questionId:'project-purpose',answer:'Keep it separate under alpha.'});
+  assert.equal(answered.status,200,await answered.clone().text());
+  const context=await answered.json();
+  assert.equal(context.suggestion,null);
+  assert.equal(context.userContext[0].source,'user-provided-planning-context');
+  assert.equal(context.userContext[0].answer,'Keep it separate under alpha.');
+  await (await f.post('/plan-suggest',{revision})).text();
+  assert.ok(f.bodies.at(-1).includes('Keep it separate under alpha.'));
+  const rejected=(await f.post('/plan-suggest',{revision})).text();
+  const rejectedEvents=(await rejected).trim().split('\n').map(line=>JSON.parse(line));
+  assert.ok(rejectedEvents.some(event=>event.reason==='invalid_planning_suggestion'));
+  assert.ok(!rejectedEvents.some(event=>event.planning));
+  const stillSaved=await (await f.post('/plan',{revision,updates:[]})).json();
+  assert.equal(stillSaved.suggestion.mappings[0].destinationPath,'projects/alpha/notes.txt');
+  assert.equal(stillSaved.userContext[0].answer,'Keep it separate under alpha.');
+  const unsafe=JSON.stringify({folders:[],mappings:[{id:initial.items[0].id,destinationPath:'x',rationale:'x',disposition:'exclude-duplicate'}],questions:[]});
+  assert.throws(()=>validatePlanningSuggestion(initial,unsafe),error=>error.code==='invalid_planning_suggestion');
 });
 
 test('manifest accounts archive directory entries as structure without copy operations', async t => {

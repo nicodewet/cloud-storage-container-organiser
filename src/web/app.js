@@ -140,8 +140,72 @@ $('#buildPlan').addEventListener('click', async () => {
       li.append(label,disposition,document.createTextNode(` · ${item.size} bytes · ${item.evidence}`)); $('#planningItems').append(li);
     }
     $('#savePlan').hidden = false;
+    $('#suggestPlan').hidden = !result.complete;
+    renderPlanningSuggestion(result.suggestion, result.userContext);
   } catch { $('#planningStatus').textContent = 'Planning evidence is unavailable or stale. Complete the required investigation steps and retry.'; }
 });
+function renderPlanningSuggestion(suggestion, userContext = []) {
+  const panel=$('#planningSuggestion');
+  panel.hidden=!suggestion;
+  $('#suggestedFolders').replaceChildren(); $('#suggestedMappings').replaceChildren(); $('#planningQuestions').replaceChildren();
+  if(suggestion) {
+    $('#suggestionScope').textContent=`Model recommendations cover ${suggestion.scopeCount} of ${suggestion.totalCount} occurrences${suggestion.truncated ? ' (first 100 only)' : ''}. ${userContext?.length ?? 0} saved planning-context answers. They are suggestions, not evidence or approved changes.`;
+    for(const folder of suggestion.folders) {
+      const li=document.createElement('li');
+      li.textContent=`${folder.path} · ${folder.rationale} · based on ${folder.occurrenceIds.length} occurrences`;
+      $('#suggestedFolders').append(li);
+    }
+    for(const mapping of suggestion.mappings) {
+      const li=document.createElement('li');
+      const item=document.createElement('span'); item.textContent=`${mapping.destinationPath} · ${mapping.rationale} `;
+      const apply=document.createElement('button'); apply.type='button'; apply.textContent='Apply this path';
+      apply.addEventListener('click',async()=>{
+        apply.disabled=true;
+        try { await request('/plan',{revision,updates:[{id:mapping.id,destinationPath:mapping.destinationPath}]}); await request('/plan',{revision,updates:[]}).then(r=>r.json()).then(showPlanResult); }
+        catch { $('#suggestionStatus').textContent='The suggested path was rejected by plan validation. Review the current mapping.'; }
+        finally { apply.disabled=false; }
+      });
+      li.append(item,apply); $('#suggestedMappings').append(li);
+    }
+    for(const question of suggestion.questions) {
+      const form=document.createElement('form'); form.className='planningQuestion';
+      const prompt=document.createElement('p'); prompt.textContent=question.question;
+      const why=document.createElement('p'); why.textContent='What this informs: '+question.why;
+      const input=document.createElement('textarea'); input.maxLength=2000; input.required=true; input.setAttribute('aria-label','Answer to planning question');
+      const submit=document.createElement('button'); submit.textContent='Save answer and refine suggestions';
+      form.append(prompt,why,input,submit);
+      form.addEventListener('submit',async event=>{
+        event.preventDefault(); submit.disabled=true;
+        try { await request('/planning-answer',{revision,questionId:question.id,answer:input.value}); $('#suggestionStatus').textContent='Planning context saved separately from storage evidence. Refining suggestions…'; await run('plan-suggest'); }
+        catch { $('#suggestionStatus').textContent='The answer could not be saved. Refresh the current plan and retry.'; }
+        finally { submit.disabled=false; }
+      });
+      $('#planningQuestions').append(form);
+    }
+  }
+  $('#planningContext').replaceChildren();
+  for(const row of userContext ?? []) { const li=document.createElement('li'); li.textContent=`Context, not storage evidence · ${row.question} Answer: ${row.answer}`; $('#planningContext').append(li); }
+  $('#planningContextDetails').hidden=!(userContext?.length);
+}
+function showPlanResult(result) {
+  const estimate=result.estimates?.cost;
+  const estimateText=estimate?.available ? ` · estimated migration ${usd(estimate.oneTimeMigrationUsd)} · destination storage ${usd(estimate.destinationStorageUsdPerMonth)}/month` : estimate?.reason ? ` · cost estimate incomplete: ${estimate.reason}` : '';
+  $('#planningStatus').textContent = `${result.totals.occurrences} occurrences accounted for · ${result.totals.preserve} retained · ${result.totals.excluded} excluded · ${result.totals.unresolved} unresolved · ${gb(result.totals.destinationBytes)} estimated expanded destination size${estimateText} · ${result.ready ? 'Ready for manifest generation' : result.manifestEligible ? 'Manifest available for review with blockers' : 'Planning blocked'}`;
+  $('#createManifest').hidden=!result.manifestEligible;
+  $('#planningBlockers').replaceChildren();
+  for(const blocker of result.blockers) { const li=document.createElement('li'); li.textContent=blocker.code.replaceAll('_',' '); $('#planningBlockers').append(li); }
+  $('#planningItems').replaceChildren();
+  for(const item of result.items.slice(0,100)) {
+    const li=document.createElement('li'); const label=document.createElement('label'); label.textContent=item.sourcePath+' → ';
+    const path=document.createElement('input'); path.value=item.destinationPath; path.maxLength=1024; path.dataset.id=item.id; path.className='planPath'; label.append(path);
+    const disposition=document.createElement('select'); disposition.dataset.id=item.id; disposition.className='planDisposition';
+    for(const value of ['preserve','extract-preserve','exclude-duplicate','exclude-unnecessary','unresolved']) { const option=document.createElement('option'); option.value=value; option.textContent=value; option.selected=value===item.disposition; disposition.append(option); }
+    li.append(label,disposition,document.createTextNode(` · ${item.size} bytes · ${item.evidence}`)); $('#planningItems').append(li);
+  }
+  $('#savePlan').hidden=false; $('#suggestPlan').hidden=!result.complete;
+  renderPlanningSuggestion(result.suggestion,result.userContext);
+}
+$('#suggestPlan').addEventListener('click',()=>{ $('#suggestionStatus').textContent='Asking the agent to review the first 100 mappings…'; run('plan-suggest'); });
 $('#createManifest').addEventListener('click', async () => {
   try {
     const response = await request('/manifest',{revision});
@@ -337,6 +401,7 @@ function showInventory(m) {
 function showMission(m) {
   $('#mission').hidden = !m;
   if (!m) return;
+  if(m.planning) showPlanResult({ ...m.planning, items:Object.entries(m.planning.items ?? {}).map(([id,item])=>({id,...item})) });
   currentApprovalStatus=m.approval?.status ?? null;
   showSpend(m.spend);
   if (m.destination) {
@@ -577,7 +642,7 @@ function providerWarning(reason) {
   }
 }
 
-function display({ counts, retry, verification, readiness, batch, mission, approval, progress, warning, reason, evidence, reply, usage }) {
+function display({ counts, retry, verification, readiness, batch, mission, planning, approval, progress, warning, reason, evidence, reply, usage }) {
   if (readiness) showReadiness(readiness);
   if (counts) showCounts(counts);
   if (retry) {
@@ -624,6 +689,7 @@ function display({ counts, retry, verification, readiness, batch, mission, appro
     } else if (reason !== 'aws_request_timeout' || !check) message('Unknown or incomplete', warning);
   }
   if (evidence) message(evidence.label + ' · ' + evidence.tool, JSON.stringify(evidence.result, null, 2), 'pre');
+  if(planning) { showPlanResult({ ...planning, items:Object.entries(planning.items).map(([id,item])=>({id,...item})) }); $('#suggestionStatus').textContent='Agent suggestions are saved with the current plan.'; }
   if (reply) message('Agent interpretation · check against tool evidence', reply);
   if (approval) showApproval(approval);
   if (mission) showMission(mission);
@@ -653,7 +719,8 @@ async function run(action, question) {
   busy(true);
   $('#controls').hidden = false;
   $('#jobNotice').hidden = true;
-  if (action !== 'ask') {
+  const planningAction=action==='plan-suggest';
+  if (action !== 'ask' && !planningAction) {
     check = { initial: Number($(action === 'formats' ? '#formats' : '#archives').dataset.done),
       formats: action === 'formats', archives: action === 'archives', verify: action === 'verify',
       started: performance.now(), timer: setInterval(tick, 1000) };
@@ -665,9 +732,9 @@ async function run(action, question) {
     tick();
     $('#verification').scrollIntoView({ block: 'nearest' });
   }
-  $('#pause').hidden = action === 'ask' || action === 'assess';
+  $('#pause').hidden = action === 'ask' || action === 'assess' || planningAction;
   $('#pause').disabled = $('#cancel').disabled = false;
-  $('#cancel').textContent = action === 'ask' ? 'Cancel and end chat' : 'Cancel';
+  $('#cancel').textContent = action === 'ask' || planningAction ? 'Cancel and end chat' : 'Cancel';
   try {
     const rules = action === 'classify' ? Array.from(document.querySelectorAll('#rules input:checked'), el => el.value) : undefined;
     const response = await request('/' + action, { revision, question, rules });
@@ -694,7 +761,7 @@ async function run(action, question) {
     }
     $('#controls').hidden = $('#approval').hidden = true;
     busy(false);
-    if (action === 'ask') (stopped ? $('#reset') : $('#question')).focus({ preventScroll: true });
+    if (action === 'ask' || planningAction) (stopped ? $('#reset') : $('#suggestPlan')).focus({ preventScroll: true });
     else $('#guide').scrollIntoView({ block: 'nearest' });
   }
 };

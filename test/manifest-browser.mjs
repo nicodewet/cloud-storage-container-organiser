@@ -78,3 +78,42 @@ test('Firefox asks for explicit approval of the current manifest without executi
   assert.equal(app.requests.length,before);
   assert.equal(app.bodies.length,modelCalls);
 });
+
+test('Firefox presents a specific planning question and keeps its answer separate from evidence', {timeout:90000}, async t => {
+  const {default:puppeteer}=await import(process.env.PUPPETEER_MODULE||'puppeteer-core');
+  const root=mkdtempSync(join(tmpdir(),'planning-question-browser-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  let id;
+  const reply=()=>id ? JSON.stringify({folders:[{path:'projects/alpha',rationale:'Source paths show project material.',occurrenceIds:[id]}],
+    mappings:[{id,destinationPath:'projects/alpha/notes.txt',rationale:'Preserve the source occurrence under its project.'}],
+    questions:[{id:'project-purpose',question:'Should alpha remain separate from other project folders?',
+      why:'Your answer decides whether these occurrences should share a target project folder.',occurrenceIds:[id]}]}) : JSON.stringify({folders:[],mappings:[],questions:[]});
+  const app=await fixture(t,{missionRoot:root,destination:'target-demo',calls:[overview,null],reply,objects:[{name:'alpha/notes.txt',size:12}]});
+  let info=await app.reset();
+  for(const path of ['/scan','/assess','/verify','/classify']) await (await app.post(path,{revision:info.revision})).text();
+  id=(await (await app.post('/plan',{revision:info.revision,updates:[]})).json()).items[0].id;
+  info=await app.reset();
+  const browser=await puppeteer.launch({browser:'firefox',executablePath:process.env.FIREFOX,headless:true,args:['-no-remote','-new-instance']});
+  t.after(()=>browser.close());
+  const page=await browser.newPage(); page.setDefaultTimeout(15000);
+  const apiResponses=[];
+  page.on('response',response=>{if(new URL(response.url()).pathname.startsWith('/plan')) apiResponses.push([new URL(response.url()).pathname,response.status()]);});
+  const see=async value=>{
+    try {await page.waitForFunction(text=>document.body.innerText.includes(text),{},value);}
+    catch {assert.fail(`Missing ${value}. Page text was ${await page.evaluate(()=>document.body.innerText)}`);}
+  };
+  await page.goto(app.origin); await page.type('#code',app.code); await page.click('#login button');
+  await see('Ready for manifest generation'); await page.waitForFunction(()=>!document.querySelector('#suggestPlan').hidden);
+  await page.click('#suggestPlan'); await see('Should alpha remain separate from other project folders?');
+  await see('Your answer decides whether these occurrences should share a target project folder.');
+  try { await page.waitForSelector('.planningQuestion textarea'); }
+  catch { assert.fail(`Question form was not rendered. Page text was ${await page.evaluate(()=>document.body.innerText)}`); }
+  await page.type('.planningQuestion textarea','Keep alpha separate.');
+  await page.click('.planningQuestion button');
+  await page.waitForFunction(()=>document.querySelector('#suggestionStatus').textContent.includes('Refining suggestions'));
+  await page.waitForFunction(()=>!document.querySelector('#suggestPlan').disabled);
+  try { await see('1 saved planning-context answers'); }
+  catch { assert.fail(`Planning API responses ${JSON.stringify(apiResponses)}. ${await page.evaluate(()=>document.body.innerText)}`); }
+  await page.click('#planningContextDetails summary'); await see('Keep alpha separate.');
+  assert.equal(await page.$eval('#planningContextDetails',element=>element.hidden),false);
+});
