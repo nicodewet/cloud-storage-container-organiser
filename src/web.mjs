@@ -175,10 +175,22 @@ export async function startWeb(options) {
       if (req.url === '/manifest-page') {
         if (!chat || input.revision !== revision || Object.keys(input).length !== 3 || typeof input.digest !== 'string') return deny(400);
         const meta = mission?.state.manifest;
-        if (!meta || meta.digest !== input.digest) return deny(409);
+        const plan = mission?.planningRecord?.();
+        const currentPlanDigest = plan && createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+        if (!meta || meta.digest !== input.digest || meta.planDigest !== currentPlanDigest) return deny(409);
         const stored = mission.currentManifest(meta.planDigest);
         if (!stored) return deny(409);
         return res.end(JSON.stringify(manifestPage(stored,input.page)));
+      }
+      if (req.url === '/manifest-canonical') {
+        if (!chat || input.revision !== revision || Object.keys(input).length !== 2 || typeof input.digest !== 'string') return deny(400);
+        const meta = mission?.state.manifest;
+        const plan = mission?.planningRecord?.();
+        const currentPlanDigest = plan && createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+        if (!meta || meta.digest !== input.digest || meta.planDigest !== currentPlanDigest) return deny(409);
+        const stored = mission.currentManifest(meta.planDigest);
+        if (!stored) return deny(409);
+        return res.end(JSON.stringify({digest:stored.digest, manifest:JSON.parse(stored.canonical)}));
       }
       if (req.url === '/retry' && chat && warning && !retried && revision && input.revision === revision && Object.keys(input).length === 1) {
         retried = true;

@@ -31,7 +31,17 @@ test('planning accounts for occurrences, blocks unsupported decisions and detect
   assert.match(manifest.digest,/^[a-f0-9]{64}$/);
   const repeat=await (await f.post('/manifest',{revision})).json();
   assert.equal(repeat.digest,manifest.digest);
+  assert.equal(repeat.version,manifest.version);
+  const canonical=await (await f.post('/manifest-canonical',{revision,digest:manifest.digest})).json();
+  assert.equal(canonical.digest,manifest.digest);
+  assert.equal(canonical.manifest.occurrences.length,3);
+  const changed=await (await f.post('/plan',{revision,updates:[{id:b.id,destinationPath:'changed/path.jpg'}]})).json();
+  assert.equal(changed.items.find(item=>item.id===b.id).destinationPath,'changed/path.jpg');
   assert.equal((await f.post('/manifest-page',{revision,digest:'0'.repeat(64),page:0})).status,409);
+  assert.equal((await f.post('/manifest-page',{revision,digest:manifest.digest,page:0})).status,409);
+  const replacement=await (await f.post('/manifest',{revision})).json();
+  assert.notEqual(replacement.digest,manifest.digest);
+  assert.equal(replacement.version,manifest.version+1);
   assert.equal(f.requests.length,3);
   assert.doesNotMatch(f.audit(),/photos\/a.jpg/);
 });

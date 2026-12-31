@@ -76,9 +76,13 @@ the proposal, computes a SHA-256 digest, persists a private version, and
 serves bounded review pages. Repeated generation reuses the matching digest.
 The manifest route does not call S3 or approve execution.
 
-Focused planning, manifest and explorer integration tests pass. Syntax checks
-and `git diff --check` pass. The Firefox runner is unavailable in this
-checkout because `puppeteer-core` is not installed.
+The backend regression suite and focused planning, manifest and explorer
+integration tests pass. They verify
+deterministic digest reuse, canonical export, changed retained mappings
+creating a new digest and version, stale review-page rejection, and no extra
+storage or provider calls. Syntax checks and `git diff --check` pass.
+`puppeteer-core` is now a dev dependency. Firefox 162 is installed, but the
+browser test timed out waiting for its remote-debugging endpoint.
 
 SPEC-009 remains **incomplete**. Full archive-entry gap accounting, complete
 source-object to logical-entry reconciliation, safe evidence references for

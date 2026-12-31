@@ -15,6 +15,8 @@ export function generateManifest(mission, scope, plan) {
       plan.blockers.length || plan.basis !== createHash('sha256').update(JSON.stringify([mission.state.fingerprint,mission.state.global,mission.state.classification,mission.state.formats,mission.state.zip])).digest('hex'))
     throw new GuardrailError('manifest_prerequisite_unmet');
   const files = logicalInventory(mission);
+  if (Object.keys(plan.items).length !== files.length || files.some(file=>!plan.items[file.key]))
+    throw new GuardrailError('manifest_accounting_incomplete');
   const byRef = new Map(files.map(file=>[JSON.stringify(file.ref),file.key]));
   const duplicates = mission.globalReport?.()?.groups ?? [];
   const classifications = mission.classificationRows?.() ?? {};
@@ -74,7 +76,7 @@ export function manifestPage(manifest, page) {
   if (!Number.isSafeInteger(page) || page < 0) throw new GuardrailError('invalid_manifest_page');
   const pageSize=50,start=page*pageSize;
   if (start > manifest.occurrences.length) throw new GuardrailError('invalid_manifest_page');
-  return { digest:manifest.digest,schemaVersion:manifest.schemaVersion,page,pageSize,total:manifest.occurrences.length,
+  return { digest:manifest.digest,version:manifest.version,schemaVersion:manifest.schemaVersion,page,pageSize,total:manifest.occurrences.length,
     more:start+pageSize<manifest.occurrences.length,totals:manifest.totals,estimates:manifest.estimates,
     roots:page===0?manifest.roots:undefined,items:manifest.occurrences.slice(start,start+pageSize) };
 }
