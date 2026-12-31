@@ -39,10 +39,33 @@ Rules flag empty, system and temporary files, missing extensions, problematic ch
 - [audit.mjs](../src/audit.mjs) synchronously appends timestamped JSON lines to `logs/audit-<run-id>.jsonl`. Each tool invocation and S3 HTTP attempt must log successfully before execution. Other events record run scope and limits, inventory completion, tool timing and errors, model usage and agent completion.
 - `reports/assessment-<run-id>.md` separates any model narrative from code-generated JSON covering the overview, problems, suspected group counts, verification outcomes and usage.
 
+## Guided workflow
+
+Before opening the browser listener the web launcher validates local
+configuration and audit access. Separate STS sessions use ListObjectsV2
+with MaxKeys zero and expected owner checks for each bucket. The destination
+is never exposed as a storage tool. Startup validates checkpoint checksums,
+counts and inventory fingerprint, then evaluates [the next action](../src/workflow.mjs)
+before testing model availability. Failure to reach the provider blocks
+launch when assessment is required next.
+
+The server enforces scan, baseline assessment and investigation order.
+Assessment uses the saved totals, a bounded batch of metadata and the
+read-only tools excluding verification. It requires an unfiltered overview
+tool result and a successful model reply. Interpretation is bound to the
+inventory fingerprint and kept separately from chat. A restart checks
+saved pages against S3 on first reuse. A mismatch invalidates dependent
+findings and prompts a rescan. Concurrent source changes remain possible.
+
+The server exposes no planning, approval or execution route. Completion
+requires trusted downstream records for the same scope, destination and
+manifest. Only tests supply simulated reconciliation records. The current
+app stops at unresolved investigation requirements.
+
 ## Persistent investigation
 
 The web launcher keeps a private [checkpoint](../src/mission.mjs) for each
-source bucket, prefix, role and region. One local process owns it at a time.
+source and destination identity pair, prefix, role and regions. One local process owns it at a time.
 A saved cursor advances only after the page is written. Checksums detect
 accidental corruption of page and progress files. File permissions protect
 local data. These checks are not protection against a malicious local owner.
@@ -54,8 +77,8 @@ a fresh context. Bulk verification records completed file hashes against
 listed identities in the active batch, advances after each group and retains
 summary counts after retiring a batch. Interrupted reads restart with the
 listed ETag. A listing is a historical observation. It cannot establish
-that the source has stayed unchanged. Global comparisons and destination
-validation remain future work.
+that the source has stayed unchanged. Global comparisons and verification of migrated
+contents remain future work.
 
 The application handles long jobs outside the model loop. A pause,
 disconnect or cancellation interrupts active requests. Resume is explicit.
@@ -111,10 +134,27 @@ objects in the current analysis batch, including types outside the overview's to
 1–10 ASCII letters or digits without a dot. It reports bytes and decimal MB
 without filenames or downloads. Partial listings set `complete` to false.
 
+The adapter distinguishes request, response and provider error size failures.
+The adapter reserves 256 KiB for the response before dispatch and accounts
+for additional bytes as chunks arrive. It checks the complete stream before
+forwarding it to the agent. The 16 MiB ceiling, original deadline, cumulative
+transfer budget and temporary storage checks all apply. The audit records
+response size without content.
+
 The adapter stops explicit Responses API failure and incomplete events before
 the harness retries them. An explicit output cap is reported separately from
 an agent limit. The backend distinguishes interrupted, cancelled, failed and
 empty runs using fixed categories and discards raw failure messages.
+
+During bulk verification, the server counts distinct pending candidates in
+the active inventory window and excludes cached hashes. It streams numeric
+progress through the existing job response, throttling byte updates within
+groups. The browser estimates batch time after three seconds from bytes
+hashed and in flight divided by elapsed batch time. Waiting for approval or
+15 seconds without updates suppresses the estimate. The meter measures
+data read, not evidence of a successful match. No extra S3 requests or model
+calls are needed. ZIP contents pass through the same streaming SHA-256
+reader as other files and are never expanded during verification.
 
 The server writes owner-only logs/web-*.jsonl with operation names, counters,
 outcomes and fixed error codes. No web report is written. Agent state and scratch

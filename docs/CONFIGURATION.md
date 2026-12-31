@@ -3,12 +3,8 @@
 **Before using assess or web**, confirm that the selected provider account
 can use the model and has available API quota. Check billing and spending
 limits. A valid key does not guarantee usable quota. Web startup checks access
-with one synthetic request after local configuration checks. The CLI
+with one synthetic request after local and bucket checks when configured. The CLI
 scan requires no provider account.
-
-These settings cover the current source-only investigation tools.
-[SPEC-013](../specs/013-mission-workflow/spec.md) defines future mandatory
-source and destination checks. The current read role covers only the source.
 
 After [installing dependencies](DEVELOPMENT.md), create the Git-ignored configuration file in the project root if it does not already exist.
 
@@ -31,6 +27,33 @@ Edit `.env`. The CLI and web server load it with Node's `--env-file` flag. Exist
 
 Follow [AWS setup](AWS-SETUP.md) to create or check the role. Recheck its policy whenever the bucket or prefix changes.
 
+### Web prerequisites
+
+Configure two different existing general-purpose S3 buckets. The app never
+creates them. Keep the source role read-only. It needs scoped source access
+and permission to list the destination bucket for a zero-key startup check.
+See [AWS setup](AWS-SETUP.md). No destination object access is required.
+
+| Web setting | Meaning |
+| --- | --- |
+| `S3_DESTINATION_BUCKET` | Required destination bucket name without a prefix or URI |
+| `S3_DESTINATION_REGION` | Defaults to `AWS_REGION` |
+| `S3_SOURCE_OWNER` | Expected 12-digit AWS account ID, defaults to the assessor role account |
+| `S3_DESTINATION_OWNER` | Expected account ID, defaults to the source owner |
+
+Both checks run before the provider probe or browser server. Check region,
+ownership, role assumption and listing permissions if startup fails.
+Each check uses STS and an S3 LIST request. The startup checks have separate
+bounded allowances and audit entries. They may incur charges.
+
+Saved investigations are keyed by both bucket identities, source prefix,
+regions and role. Earlier source-only checkpoints remain private on disk
+and are not imported into a destination-bound investigation. A new scope
+starts with a fresh scan and its own spending estimates. On restart, the
+first operation checks saved pages against S3 before reuse. This can incur
+LIST charges. If evidence changed, use **Rescan**. A single scan cannot
+detect changes made after it finished. Rescan after known source changes.
+
 ## Privacy and costs
 
 - Run `npm run scan` for metadata only. Listing incurs S3 request charges.
@@ -46,11 +69,13 @@ and [spending limits](https://platform.openai.com/settings/organization/limits)
 for the organization that owns the key. ChatGPT billing is separate.
 For temporary throttling, wait for the limit to reset.
 
-A failed startup check blocks questions before any S3 listing. After fixing
+A failed model check disables AI actions. If assessment is next at launch,
+the app exits before opening a listener. Restore access and relaunch.
+A scan or local duplicate checks can proceed without model access when
+they are next. After fixing
 billing or connectivity, select **Retry API check**. Startup and the single
 optional retry can each incur API charges. Restart after changing settings
-or exhausting the retry. For an error during conversation, resolve the
-issue and select **New conversation**.
+or exhausting the retry.
 
 ## Per-run limits
 
@@ -104,7 +129,7 @@ Use a zero USD budget to require approval for every positive estimate.
 The app reserves costs before dispatch, including retries and failed attempts.
 Each approval covers one request. A higher ongoing threshold requires editing
 the local configuration. Estimates persist for the bucket, prefix, region
-and role across rescans, conversations and restarts. The startup probe and
+and role within the same destination-bound investigation across rescans, conversations and restarts. The startup probe and
 its optional retry are separately bounded and excluded. STS is counted with
 zero estimated charge. Model input reservations use serialized request
 length plus 2,048 tokens of framing allowance. Output uses the requested cap.
@@ -113,10 +138,10 @@ Reservations can significantly exceed actual usage.
 | Resource | Web policy |
 | --- | --- |
 | Inventory | Pages of up to 1,000 objects. Analysis batches of up to 50,000 objects, 16 MiB of metadata and 100,000 path separators |
-| Downloads and transfers | 1,000 GB and 1,100 GB respectively per conversation or job. Each listing reserves 4 MiB, STS 64 KiB, each download its size plus 64 KiB, each model request its input allowance plus 256 KiB |
+| Downloads and transfers | 1,000 GB and 1,100 GB respectively per conversation or job. Each listing reserves 4 MiB, STS 64 KiB, each download its size plus 64 KiB, each model request its input allowance plus 256 KiB initially, then additional response bytes as received |
 | Agent turn | 30 minutes, 20 model calls and 40 tools |
 | Conversation | 2,000 model calls, 4,000 tools, 40 million input and 2.4 million output tokens. Each response permits up to 1,536 output tokens |
-| Context | 2,000 characters per question, 8 KiB browser request, 96 KiB per model request, 256 KiB per provider response and 24,000 characters per tool result |
+| Context | 2,000 characters per question, 8 KiB browser request, 96 KiB per model request, 16 MiB per successful provider response and 24,000 characters per tool result |
 | Execution | Seven days active time per job or conversation including approval waits. Resume saved work in a new job if interrupted |
 | Temporary agent state | 32 MiB with headroom for one request and response |
 
@@ -126,6 +151,22 @@ boundaries and every 100 ms while active. The runtime can write between checks.
 The inventory allowance excludes audit logs, checkpoint control records,
 the current hash journal and filesystem overhead. Protect the local state
 directory and keep sufficient disk space. A changed source requires a rescan.
+
+### Large model responses
+
+The app automatically buffers each successful AI response up to 16 MiB,
+including stream framing and metadata. It reserves 256 KiB of transfer
+capacity initially and counts additional bytes as they arrive. This needs
+no prompt or second model call. Token, spending, time, storage and total
+transfer limits still apply.
+
+Requests above 96 KiB stop before dispatch. Provider error bodies are
+limited to 256 KiB. If a response exceeds its limit, the app discards it
+and identifies which limit was reached. The provider may still charge
+for the call.
+
+With a valid saved scan, select **Start assessment** to retry. For chat,
+start a new conversation and narrow the question. Retrying can incur charges.
 
 ### Download approval
 

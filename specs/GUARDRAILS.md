@@ -276,6 +276,9 @@ a mandatory guardrail cannot be established.
 - GR-109: Resource limits must not be silently exceeded.
 - GR-110: Increasing resource limits beyond approved
   thresholds requires explicit human authorisation.
+  Automatic allocation within approved limits, including buffering a
+  model response, requires no separate approval. It must never raise
+  a ceiling or bypass spending, transfer or download controls.
 - GR-111: Resource exhaustion must result in a safe and
   observable incomplete state.
 - GR-112: Resource limits must not cause misleading

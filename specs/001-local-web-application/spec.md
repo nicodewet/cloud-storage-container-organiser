@@ -68,6 +68,9 @@ Its durable mission records are separate from the session context in FR-004.
   retries, network transfers, tool and model calls, tokens and agent execution
   time. Count work from failed turns. Bound memory, context, tool results and
   temporary storage. Apply the documented [web limits](../../docs/CONFIGURATION.md#web-session).
+  Buffer model responses automatically within the approved per-response
+  ceiling, counting stream framing and metadata against transfer usage.
+  Reject oversized responses without forwarding partial content.
   Document limits and make usage observable. A new turn must neither reset
   counters nor raise limits. Only explicit approval under FR-010 or SPEC-013 FR-015 permits
   a bounded increase. Otherwise stop affected work safely on exhaustion.
@@ -156,7 +159,9 @@ checks without external services (GR-130–GR-131, GR-134–GR-136).
   Direct requests cannot raise the approved thresholds.
 - [x] **AC-015** Exercise oversized context, tool output, memory and temporary
   storage workloads. Verify bounded handling and visible loss of coverage
-  whenever evidence must be omitted.
+  whenever evidence must be omitted. Verify that larger responses within
+  budget need no prompt or replay and that exceeding either the response
+  ceiling or cumulative transfer budget stops the turn safely.
 - [x] **AC-016** Inspect protected audit records for tool outcomes, denied
   requests and exhausted limits. Verify that an unauthorised client cannot
   read session data or alter audit records.

@@ -253,3 +253,26 @@ test('extension lookup covers rare types, flags partial listings and rejects inv
   for (const args of [{ extension: '../zip' }, { extension: 1 }, { extension: 'zip', path: 'x' }, { other: 'zip' }])
     assert.deepEqual(await lookup(args), { error: 'invalid_arguments' });
 });
+
+test('web duplicate checks hash a large ZIP stream before the producer finishes', async () => {
+  const chunk = Buffer.alloc(64 * 1024);
+  const size = 64 * 1024 * 1024;
+  let produced = 0, consumed = 0, maxAhead = 0;
+  function* chunks() {
+    while (produced < size) {
+      produced += chunk.length;
+      maxAhead = Math.max(maxAhead, produced - consumed);
+      yield chunk;
+    }
+  }
+  const transport = { async handle() {
+    return { response: { statusCode: 200, headers: {}, body: Readable.from(chunks()) } };
+  } };
+  const signal = new AbortController().signal;
+  const bucket = new ReadOnlyBucket(SCOPE, LIMITS, silent, { credentials, transport,
+    web: { signal: () => signal, checkTime: silent, reserve: silent } });
+  const hash = await bucket.sha256({ key: 'team/archive.zip', etag: '"zip"', size }, signal, n => { consumed = n; });
+  assert.match(hash, /^[a-f0-9]{64}$/);
+  assert.equal(produced, size);
+  assert.ok(maxAhead < size / 4, 'stream should apply backpressure while hashing');
+});

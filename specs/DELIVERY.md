@@ -1,7 +1,60 @@
 # Delivery status
 
 **[SPEC-001, Local Web Application](001-local-web-application/spec.md) is complete.**
-All 21 acceptance criteria have recorded evidence. SPEC-013 remains in progress.
+All 21 acceptance criteria have recorded evidence. [SPEC-013](013-mission-workflow/spec.md)
+is complete for the specified local investigation scope.
+
+## Duplicate check progress
+
+87 backend tests and the separate Firefox test passed with synthetic
+services. Firefox verified progress beside the action, a partial meter,
+a batch estimate and cleanup at completion. Resume tests exclude cached
+reads from the remaining volume. A 64 MiB synthetic stream demonstrated
+incremental hashing and backpressure. This did not test ZIP parsing or
+measure peak memory on live data. Later batches have no time estimate.
+
+## Assessment payload recovery
+
+The reported assessment stopped after the fourth provider request started.
+The original shared payload error cannot identify the exact failing body.
+Request, response and provider error limits now have distinct diagnostics.
+The adapter automatically buffers responses up to 16 MiB within the
+existing transfer, token, spending, time and state budgets. See
+[response limits](../docs/CONFIGURATION.md#large-model-responses).
+
+86 backend tests and the separate Firefox test passed with synthetic
+services. A response above 3 MiB completed without a prompt or replay.
+Tests also covered split chunks, rejection above the response ceiling
+and exhaustion of the cumulative transfer budget. A disappearing scratch
+file triggers one fresh storage check. The original live assessment
+was not rerun.
+
+## Guided workflow verification
+
+82 backend tests and the separate Firefox test passed with synthetic
+services. See [workflow tests](../test/workflow.test.mjs), [browser checks](../test/browser.mjs)
+and [mission recovery tests](../test/mission.test.mjs).
+
+| Criterion | Evidence |
+| --- | --- |
+| AC-001 | Rejected missing, identical and alias buckets, denied access, timed out checks and failed audit before model use. The launcher exited 1 for a missing destination. Distinct synthetic buckets passed. |
+| AC-002 | Saved scan with missing settings, access denial, quota failure, missing model or timeout stopped launch. Scan remained usable when the provider failed first. |
+| AC-003 | Firefox completed scan, measured assessment, contextual follow-up and duplicate checks with one inventory listing. Planning remained blocked. |
+| AC-004 | Incomplete pages and a simulated provider quota failure during assessment preserved checkpoints and spending without advancing. One concurrent retry succeeded. |
+| AC-005 | Restart with changed source invalidated assessment before model dispatch. Destination and prefix isolation, checkpoint corruption and chat reset were exercised. |
+| AC-006 | Server denied skipped stages and unsupported actions. Model prose without a measured overview could not advance assessment. |
+| AC-007 | Only current, bound simulated reconciliation exposed a completion summary. Stale approvals, failed checks, unresolved archives and a completion flag were rejected. Repeat end to end under SPEC-012. |
+| AC-008 | Synthetic credit failures exercised scan and assessment startup. Simulated verification and completion messages allow review without credit. Firefox exercised retry. |
+| AC-009 | Provider diagnostics covered ambiguous quota, throttling, access, model and connectivity failures. Standalone scan stays independent of the model. |
+| AC-010–013 | See resumable investigations below. |
+
+This verification used no live AWS resources or paid provider requests.
+Live bucket permissions, regional responses, assessment quality and actual
+migration outcomes have not been verified. Existing source-only records
+are isolated from the new two-bucket scopes. The baseline uses measured
+inventory totals and a bounded first batch. Other batches remain available
+for investigation. Global matching and archive coverage remain open.
+
 
 ## Live OpenAI verification on 2026-12-30
 
@@ -59,15 +112,9 @@ approval path now also covers listings and model requests.
 
 ## Next delivery
 
-[SPEC-013](013-mission-workflow/spec.md) is partially implemented. Web startup
-checks model access before listening and reports failures in the terminal
-and authenticated browser. The source-only investigator supports web
-scanning and batch checks even when model access fails. The web launcher
-still requires configured model credentials. Saved evidence is a snapshot
-bound to source configuration, without automatic detection of changed
-objects. Destination checks, the full UI assessment, stage-specific launch
-decisions and downstream mission state remain outstanding. Global duplicate
-matching across batches remains in SPEC-005.
+SPEC-002 is next. Extend the saved physical inventory to a reusable logical
+inventory. Later capabilities must connect to the workflow before it can
+progress beyond investigation. No migration is available or claimed.
 
 ## Startup diagnostics on 2026-12-30
 
@@ -75,7 +122,7 @@ matching across batches remains in SPEC-005.
 Tests exercised confirmed credit exhaustion, ambiguous quota, throttling,
 access denial, missing model, connection failure, blocked questions without
 S3 calls, and one authenticated retry. Firefox verified the impact message
-and recovery. SPEC-013 AC-008 remains partial pending mission stages.
+and recovery. This earlier run preceded the stage-specific tests above.
 No live provider or AWS calls were made.
 
 ## Local verification on 2026-12-30

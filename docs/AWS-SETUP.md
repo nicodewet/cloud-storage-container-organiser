@@ -2,7 +2,7 @@
 
 Follow [Configuration](CONFIGURATION.md) to prepare `.env`. Skip creation if your profile can already assume a suitable read role.
 
-The role is a restricted identity that can only list and read the bucket you are assessing. Your AWS profile switches to it temporarily each time the program runs. You create it once, in the AWS console. The role itself is free. S3 requests can incur charges.
+The role needs scoped list and read access to the source. Web startup also needs list permission on the configured destination. Your AWS profile switches to it temporarily each time the program runs. You create it once, in the AWS console. The role itself is free. S3 requests can incur charges.
 
 You need the AWS CLI with a working profile, and console access that allows you to create IAM roles. These steps assume the bucket is in the same AWS account.
 
@@ -43,7 +43,13 @@ Print the policy and keep the output for step 4:
 npm run --silent scan -- --print-policy
 ```
 
-The command prints JSON locally without contacting AWS. It grants `s3:ListBucket` on the bucket and `s3:GetObject` on matching objects. A nonempty prefix restricts listing through `s3:prefix` and narrows the object ARN. The application also passes this policy to STS on every role assumption.
+The command prints JSON locally without contacting AWS. It grants `s3:ListBucket` on the bucket and `s3:GetObject` on matching objects. A nonempty prefix restricts listing through `s3:prefix` and narrows the object ARN. This is the source investigation policy. It does not include the web
+destination check. For web use, confirm with the AWS administrator that
+the role also has `s3:ListBucket` on the exact destination bucket ARN.
+No destination object permissions or writes are needed. Each startup
+check assumes a separate list-only session scoped to one bucket. The
+agent's investigation session remains restricted to the source. The
+application does not grant permissions or provision either bucket.
 
 ## 3. Create the role
 

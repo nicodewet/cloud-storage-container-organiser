@@ -14,17 +14,20 @@ export function createTools({ inventory, bucket, prefix, limits, audit, sensitiv
   const verifications = new Map();
 
 
-  async function verify(group, signal) {
+  async function verify(group, signal, onBytes) {
     const unverified = [];
+    let checkedBytes = 0;
     for (const object of group.members) {
       signal?.throwIfAborted();
       if (hashes.has(object.key)) continue;
       progress?.(hashes.size, group.id);
       if (ARCHIVED.has(object.storageClass)) { unverified.push({ key: clean(object.key), reason: 'archived' }); continue; }
       try {
-        const hash = await bucket.sha256(object, signal);
+        const hash = await bucket.sha256(object, signal, onBytes && (n => onBytes(checkedBytes + n)));
         remember?.(object, hash);
         hashes.set(object.key, hash);
+        checkedBytes += object.size;
+        onBytes?.(checkedBytes);
       } catch (error) {
         if (remember && (error instanceof GuardrailError || error?.syscall)) throw error;
         unverified.push({ key: clean(object.key), reason: errorCode(error) });

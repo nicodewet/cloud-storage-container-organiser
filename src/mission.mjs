@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { nextAction, workflowSummary } from './workflow.mjs';
 import { GuardrailError } from './s3.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -9,7 +10,7 @@ const invalid = () => { throw new GuardrailError('invalid_checkpoint'); };
 const integer = n => Number.isSafeInteger(n) && n >= 0;
 
 export function openMission(root, scope, limits) {
-  const id = digest([scope.bucket, scope.prefix, scope.region, scope.roleArn]);
+  const id = digest([scope.bucket, scope.prefix, scope.region, scope.roleArn, scope.owner, scope.destination, scope.destinationRegion, scope.destinationOwner]);
   const dir = join(root, id);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const check = (file, directory = false) => {
@@ -49,7 +50,7 @@ export function openMission(root, scope, limits) {
     return data;
   }
   const blank = () => ({ pages: 0, offset: 0, count: 0, bytes: 0, disk: 0, complete: false,
-    verified: 0, nextGroup: 0, skipped: 0, started: Date.now() });
+    fingerprint: digest(id), archives: 0, empty: 0, verified: 0, nextGroup: 0, skipped: 0, started: Date.now() });
   let state;
   let failed = false;
   function save() {
@@ -69,12 +70,24 @@ export function openMission(root, scope, limits) {
     if (![state.pages, state.offset, state.count, state.bytes, state.disk, state.nextGroup, state.verified,
       state.skipped, state.started, state.spend.aws, state.spend.model, state.spend.calls, state.spend.attempts, state.spend.downloads].every(integer) ||
       state.offset > state.pages || typeof state.complete !== 'boolean' || state.disk > limits.inventoryDiskBytes) invalid();
+    if (state.complete && !state.pages) invalid();
+    let fingerprint = digest(id), count = 0, bytes = 0;
+    for (let i = 0; i < state.pages; i++) {
+      const page = read('page-' + i);
+      fingerprint = digest([fingerprint, page]);
+      count += page.length;
+      for (const object of page) bytes += object.size;
+    }
+    if (state.count !== count || bytes !== state.bytes || state.fingerprint !== fingerprint ||
+        (state.assessment && (!state.complete || state.assessment.basis !== fingerprint))) invalid();
   } catch (error) { close(); throw error; }
 
+  let recheck = Boolean(scope.destination && state.pages);
   function summary() {
     if (failed) return undefined;
-    const { token, ...safe } = state;
-    return safe;
+    const { token, fingerprint, assessment, ...safe } = state;
+    return { ...safe, recheck, destination: scope.destination, ...workflowSummary(state),
+      assessment: assessment?.text };
   }
   function append(objects, token, complete) {
     if (!complete && (typeof token !== 'string' || !token || token === state.token || token.length > 16384)) invalid();
@@ -84,6 +97,11 @@ export function openMission(root, scope, limits) {
     if (disk > limits.inventoryDiskBytes || !integer(bytes)) throw new GuardrailError('inventory_disk_or_size_limit');
     if (failed) throw new GuardrailError('checkpoint_write_failed');
     write('page-' + state.pages, objects);
+    state.fingerprint = digest([state.fingerprint, objects]);
+    for (const o of objects) {
+      if (/\.(zip|7z|rar|tar|gz|tgz)$/i.test(o.key)) state.archives++;
+      if (o.size === 0 && !o.key.endsWith('/')) state.empty++;
+    }
     Object.assign(state, { pages: state.pages + 1, count: state.count + objects.length, bytes, disk, complete, token });
     save();
   }
@@ -104,6 +122,7 @@ export function openMission(root, scope, limits) {
     return { objects, end, truncated: !state.complete || start > 0 || end < state.pages };
   }
   function reset() {
+    recheck = false;
     const previous = state;
     state = { ...blank(), spend: state.spend };
     save();
@@ -141,6 +160,21 @@ export function openMission(root, scope, limits) {
     save();
   }
   return { close, save, append, window, reset, summary, cached, remember, checkpoint,
+    get recheck() { return recheck; },
+    checked() { recheck = false; },
+    invalidate() {
+      state.stale = true;
+      state.complete = false;
+      delete state.assessment;
+      state.verified = state.skipped = state.nextGroup = state.offset = 0;
+      save();
+    },
+    matches(index, objects) { return digest(read('page-' + index)) === digest(objects); },
+    assess(text) {
+      if (nextAction(state) !== 'assess' || !text.trim()) invalid();
+      state.assessment = { basis: state.fingerprint, text, at: Date.now() };
+      save();
+    },
     get state() { return state; },
     advance(end) {
       clearHashes();

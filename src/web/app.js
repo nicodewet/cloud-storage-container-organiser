@@ -1,6 +1,43 @@
 const $ = selector => document.querySelector(selector);
 let code, revision, provider, stopped = false;
-const status = message => $('[role=status]').textContent = message;
+const status = message => $('#status').textContent = message;
+let check;
+function duration(seconds) {
+  const n = Math.floor(seconds);
+  return n >= 3600 ? Math.floor(n / 3600) + ' h ' + Math.floor(n % 3600 / 60) + ' min' :
+    n >= 60 ? Math.floor(n / 60) + ' min ' + n % 60 + ' s' : n + ' s';
+}
+function tick() {
+  const now = performance.now();
+  const v = check.batch;
+  let estimate = check.verify ? 'Estimating batch time…' : 'Time remaining unknown';
+  if (!$('#approval').hidden) estimate = 'Waiting for your decision';
+  else if (v) {
+    const elapsed = (now - check.since) / 1000;
+    if (v.read >= v.total) estimate = 'Finishing batch checks…';
+    else if (now - check.updated > 15000) estimate = 'Waiting for data · time estimate unavailable';
+    else if (elapsed >= 3 && v.read > 0) {
+      const remaining = Math.ceil(elapsed * (v.total - v.read) / v.read);
+      estimate = 'About ' + duration(remaining) + ' left in this batch at current speed';
+    }
+    if (v.end < v.pages) estimate += ' · Later batches not estimated';
+  }
+  $('#timing').textContent = duration((now - check.started) / 1000) + ' elapsed · ' + estimate;
+}
+function showVerification(v) {
+  const meter = $('#meter');
+  check.updated = performance.now();
+  if (check.batch?.start !== v.start) check.since = check.updated;
+  check.batch = v;
+  $('#activity').textContent = 'Comparing files · Pages ' + v.start + '–' + v.end + ' of ' + v.pages +
+    ' · Group ' + v.group + ' of ' + v.groups;
+  meter.max = Math.max(1, v.total);
+  meter.value = v.read;
+  $('#volumeRead').textContent = gb(v.read) + ' of ' + gb(v.total) + ' read · ' +
+    number(v.hashed) + ' of ' + number(v.files) + ' candidates hashed this run in this batch' +
+    (v.cached ? ' · ' + number(v.cached) + ' saved hashes reused' : '');
+  tick();
+}
 window.addEventListener('pagehide', () => {
   if (revision) request('/end', { revision }).catch(() => {});
 });
@@ -26,16 +63,45 @@ function showMission(m) {
   $('#mission').hidden = !m;
   if (!m) return;
   showSpend(m.spend);
+  if (m.destination) {
+    $('#guide').hidden = false;
+    $('#goal').textContent = 'Goal · Organise retained files in s3://' + m.destination + ' and verify the migration.';
+    const stages = {
+      scan: ['1 · Discover', m.pages ? 'Resume your scan' : 'Start with a scan', 'List source metadata to measure the scope. No AI or file downloads are needed. AWS listing charges may apply.'],
+      assess: ['2 · Assess', 'Review the scan with AI', 'Start assessment to examine the saved inventory for risks and gaps. Selected names and metadata go to the provider. No file contents are downloaded.'],
+      verify: ['3 · Investigate', 'Check suspected duplicates', 'Compare candidate contents locally. S3 downloads may cost money. You can also ask about the assessment below.'],
+      complete: ['Verified complete', 'No further action required', 'Integrity and accounting verified against the approved manifest ' + (m.reconciliation?.digest ?? '')],
+      reconcile: ['Verify', 'Reconciliation required', 'Verify retained files and exclusions before completing the migration.'],
+      blocked: ['3 · Investigate', 'Planning is blocked', 'Archive coverage, global duplicate checks and file classification are not yet available. Review the evidence below. No migration has run.'],
+    };
+    const [stage, title, reason] = stages[m.next] ?? stages.blocked;
+    $('#stage').textContent = stage;
+    $('#nextAction').textContent = title;
+    $('#why').textContent = reason;
+    $('.actions').hidden = m.next === 'complete';
+    $('#assess').hidden = m.next !== 'assess';
+    $('#ask').hidden = $('#reset').hidden = !m.assessment;
+    $('#interpretation').hidden = !m.assessment;
+    $('#assessment').textContent = m.assessment ?? '';
+    $('#findings').textContent = number(m.archives) + ' possible archives · ' + number(m.empty) + ' empty files. Archive contents remain unknown.';
+    if (!$('.actions').closest('#guide')) $('#guide').append($('.actions'), $('#verification'));
+  }
   $('#inventory').textContent = (m.complete ? 'Listed ' : 'Saved so far · ') + number(m.count) +
     ' objects · ' + gb(m.bytes) + ' · ' + number(m.pages) + ' pages';
   $('#snapshot').textContent = m.pages ? 'Scan started ' + new Date(m.started).toLocaleString() +
     '. Rescan after source changes.' : 'Start a metadata scan. No model access required.';
   $('#checks').textContent = m.offset + ' of ' + m.pages + ' pages checked for duplicates · ' +
     m.verified + ' matching sets · ' + m.skipped + ' unverified reads';
-  $('#scan').hidden = m.complete;
+  if (m.stale) {
+    $('#nextAction').textContent = 'Rescan required';
+    $('#why').textContent = 'The source changed. Previous findings cannot be used.';
+  }
+  if (m.recheck) $('#snapshot').textContent += ' Saved pages will be checked against S3 before reuse. Listing charges may apply.';
+  $('#scan').hidden = m.complete || Boolean(m.stale);
   $('#scan').textContent = m.pages ? 'Resume scan' : 'Start scan';
   $('#rescan').hidden = !m.pages;
-  $('#verify').hidden = !m.complete || m.offset === m.pages;
+  $('#rescan').classList.toggle('required', Boolean(m.stale));
+  $('#verify').hidden = m.destination ? m.next !== 'verify' : !m.complete || m.offset === m.pages;
   $('#verify').textContent = m.offset || m.nextGroup || m.task === 'verify' ? 'Resume duplicate checks' : 'Check for duplicates';
 }
 
@@ -68,13 +134,11 @@ function showUsage(u = {}) {
   row('Output tokens per call', null, limits.maxOutputTokensPerCall);
   row('Inventory metadata', null, limits.metadataBytes, gb);
   row('Model request', null, limits.contextBytes, gb);
-  row('Model response', null, limits.responseBytes, gb);
+  row('AI response safety limit', null, limits.responseBytes, gb);
   row('Temporary storage', null, limits.stateBytes, gb);
 }
 
-function showApproval(q) {
-  const panel = $('#approval');
-  panel.hidden = false;
+function describeApproval(q) {
   const cost = q.usd < 0.01 ? 'under US$0.01' : 'US$' + q.usd.toFixed(2);
   const model = q.kind === 'model';
   const download = !q.kind;
@@ -97,6 +161,12 @@ function showApproval(q) {
     ' per 1,000. Actual charges vary by region, tier and allowances. Excludes tax and AI costs.';
   }
   $('#volume').textContent += ' Estimated total ' + usd(q.total) + ' against a budget of ' + usd(q.budget) + '.';
+}
+
+function showApproval(q) {
+  const panel = $('#approval');
+  panel.hidden = false;
+  describeApproval(q);
   for (const button of panel.querySelectorAll('button')) {
     button.disabled = false;
     button.onclick = async () => {
@@ -114,7 +184,7 @@ function showApproval(q) {
 }
 
 function busy(value) {
-  for (const field of document.querySelectorAll('button,input')) field.disabled = value || (stopped && field.form?.id === 'ask');
+  for (const field of document.querySelectorAll('button,input')) field.disabled = value || (stopped && (field.form?.id === 'ask' || field.id === 'assess'));
 }
 function showReadiness({ warning, retried }) {
   stopped = Boolean(warning);
@@ -214,15 +284,29 @@ function providerWarning(reason) {
   }
 }
 
-function display({ batch, mission, approval, progress, warning, reason, evidence, reply, usage }) {
-  if (progress) status(progress);
+function display({ verification, readiness, batch, mission, approval, progress, warning, reason, evidence, reply, usage }) {
+  if (readiness) showReadiness(readiness);
+  if (check && verification) showVerification(verification);
+  if (progress && !check) status(progress);
+  if (progress && check && !check.batch) $('#activity').textContent = progress;
   if (warning) {
     const help = providerWarning(reason);
     if (reason === 'cancelled' && $('#pause').hidden) stopped = true;
-    if (help) {
+    const sizeIssue = {
+      model_request_payload_limit: 'The conversation and tool evidence exceeded the request limit. This request was stopped before dispatch.',
+      model_response_payload_limit: 'The AI response exceeded the 16 MiB safety limit. The incomplete reply was discarded.',
+      model_error_payload_limit: 'The provider returned an oversized error. Its contents were discarded.',
+    }[reason];
+    if (sizeIssue) {
+      const assessing = !$('#assess').hidden;
+      if (!assessing) stopped = true;
+      message(assessing ? 'Assessment incomplete' : 'AI conversation stopped', sizeIssue +
+        (assessing ? ' Your scan is saved. Select Start assessment to retry.' :
+          ' Select New conversation and ask a narrower question.') + ' Another request may incur charges.');
+    } else if (help) {
       stopped = true;
       message(provider + ' — ' + help[0], 'The model could not answer. ' + help[1] +
-        '\nOnce resolved, select New conversation and ask again.');
+        (readiness ? '\nResolve the issue and retry API access above.' : '\nOnce resolved, select New conversation and ask again.'));
     } else if (reason === 'paused' || reason === 'cancelled') {
       message(reason === 'paused' ? 'Paused' : 'Cancelled', 'Completed checkpoints are saved. Interrupted work remains incomplete.');
     } else message('Unknown or incomplete', warning);
@@ -242,7 +326,7 @@ for (const action of ['pause', 'cancel']) {
     } catch { status('Operation already stopped or disconnected.'); }
   };
 }
-for (const action of ['scan', 'verify', 'rescan']) {
+for (const action of ['scan', 'assess', 'verify', 'rescan']) {
   $('#' + action).onclick = () => {
     if (action === 'rescan' && !confirm('Replace saved inventory and verification progress? Spending totals will be retained.')) return;
     run(action);
@@ -256,7 +340,16 @@ $('#ask').onsubmit = event => {
 async function run(action, question) {
   busy(true);
   $('#controls').hidden = false;
-  $('#pause').hidden = action === 'ask';
+  if (action !== 'ask') {
+    check = { verify: action === 'verify', started: performance.now(), timer: setInterval(tick, 1000) };
+    $('#verification').hidden = false;
+    $('#activity').textContent = check.verify ? 'Preparing duplicate checks…' : 'Starting…';
+    $('#volumeRead').textContent = '';
+    $('#meter').removeAttribute('value');
+    tick();
+    $('#verification').scrollIntoView({ block: 'nearest' });
+  }
+  $('#pause').hidden = action === 'ask' || action === 'assess';
   $('#pause').disabled = $('#cancel').disabled = false;
   $('#cancel').textContent = action === 'ask' ? 'Cancel and end chat' : 'Cancel';
   try {
@@ -276,5 +369,15 @@ async function run(action, question) {
     }
     status(finished ? '' : 'Response interrupted. Results incomplete.');
   } catch { status('Question rejected or disconnected. Check for sensitive text or start a new conversation.'); }
-  finally { $('#controls').hidden = true; $('#approval').hidden = true; busy(false); (stopped ? $('#reset') : $('#question')).focus({ preventScroll: true }); }
+  finally {
+    if (check) {
+      clearInterval(check.timer);
+      check = undefined;
+      $('#verification').hidden = true;
+    }
+    $('#controls').hidden = $('#approval').hidden = true;
+    busy(false);
+    if (action === 'ask') (stopped ? $('#reset') : $('#question')).focus({ preventScroll: true });
+    else $('#guide').scrollIntoView({ block: 'nearest' });
+  }
 };

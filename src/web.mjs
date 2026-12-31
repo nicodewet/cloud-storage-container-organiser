@@ -4,6 +4,8 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { loadSharedConfigFiles } from '@smithy/core/config';
+import { checkBuckets } from './s3.mjs';
+import { nextAction, webScope } from './workflow.mjs';
 import { openMission } from './mission.mjs';
 import { loadConfig, loadModelConfig, WEB_LIMITS, webPolicy } from './config.mjs';
 import { createAudit } from './audit.mjs';
@@ -15,11 +17,12 @@ const assets = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css
   .map(([path, file], i) => [path, { type: ['text/html', 'text/javascript', 'text/css'][i],
     body: readFileSync(new URL('./web/' + file, import.meta.url)) }]));
 
-function startupWarning(provider, reason) {
+export function startupWarning(provider, reason, step = 'scan') {
   const openai = provider.api === 'responses';
   const billing = openai ? 'https://platform.openai.com/settings/organization/billing/overview'
     : 'https://console.anthropic.com/settings/billing';
   const messages = {
+    provider_missing: ['AI settings missing.', 'Set MODEL_ID and the selected provider API key, then restart.'],
     provider_credit_balance_exhausted: ['No API credit remaining.', 'Add API credit to the account that owns this key.'],
     provider_quota_exhausted: ['API quota exhausted.', 'Check API credit and spending limits.'],
     provider_billing_limit: ['API spending limit reached.', 'Check the account spending limit.'],
@@ -31,7 +34,11 @@ function startupWarning(provider, reason) {
   const [title, action] = messages[reason] ?? ['Could not confirm API access.', 'Check connectivity, model settings and provider status.'];
   return {
     title: (openai ? 'OpenAI' : 'Anthropic') + ' — ' + title,
-    impact: 'You can still run npm run scan in another terminal or scan here. It reads S3 metadata without AI. ' +
+    impact: step === 'assess' ? 'AI assessment is required next. Planning and migration are blocked. Your scan is saved. AI conversation is unavailable.' :
+      step === 'complete' ? 'Verified complete. No action required. Review is available without credit. AI conversation is unavailable.' :
+      step === 'reconcile' ? 'You can continue without credit. Remaining verification is deterministic. AI conversation is unavailable.' :
+      step !== 'scan' ? 'Your assessment is saved. Local checks and review can continue without AI. AI conversation is unavailable.' :
+      'You can still run npm run scan in another terminal or scan here. It reads S3 metadata without AI. ' +
       'AI conversation and assessment are blocked. You cannot complete the migration because planning requires an AI assessment.',
     action: action + (openai ? ' ChatGPT billing is separate from OpenAI API billing.' : ''),
     billing,
@@ -41,7 +48,7 @@ function startupWarning(provider, reason) {
 export async function startWeb(options) {
   const { scope, provider, source, key, audit, limits = WEB_LIMITS } = options;
   const code = randomBytes(24).toString('base64url');
-  const secrets = new Set([code, key]);
+  const secrets = new Set([code, key].filter(Boolean));
   function protect(c) {
     for (const value of [c?.accessKeyId, c?.secretAccessKey, c?.sessionToken]) if (value) secrets.add(value);
   }
@@ -53,22 +60,42 @@ export async function startWeb(options) {
   const sensitive = value => [...secrets].some(secret => value.includes(secret)) ||
     /(?:AKIA|ASIA)[A-Z0-9]{16}|sk-[\w-]{12,}|-----BEGIN .*PRIVATE KEY|(?:password|secret|api[_-]?key|token)\s*[:=]\s*\S|bearer\s+\S+/i.test(value);
   const location = 's3://' + scope.bucket + '/' + scope.prefix;
-  if (sensitive(location) || sensitive(options.model) || !/^[a-z0-9-]+$/.test(scope.region)) throw new Error();
+  if (sensitive(location) || (scope.destination && sensitive(scope.destination)) || sensitive(options.model) || !/^[a-z0-9-]+$/.test(scope.region)) throw new Error();
+  let mission;
+  const step = () => mission ? nextAction(mission.state) : 'scan';
   async function readiness() {
+    if (!key || !options.model) {
+      const missing = startupWarning(provider, 'provider_missing', step());
+      console.warn(missing.title, missing.impact, missing.action);
+      return missing;
+    }
     console.log('Checking ' + provider.name + ' with the model ID and “Reply OK.” API charges may apply. No storage data is sent.');
     const reason = await checkAccess(options);
     if (!reason) {
       console.log('Model access confirmed. Remaining credit is unknown.');
       return null;
     }
-    const warning = startupWarning(provider, reason);
+    const warning = startupWarning(provider, reason, step());
     console.warn([warning.title, warning.impact, warning.action, warning.billing,
-      retried ? 'After resolving the issue, restart npm run web.' : 'After resolving the issue, retry in the browser or restart npm run web.'].join('\n'));
+      step() === 'assess' && !retried ? 'Startup stopped. Restore access and restart npm run web.' : retried ? 'After resolving the issue, restart npm run web.' : 'After resolving the issue, retry in the browser or restart npm run web.'].join('\n'));
     return warning;
   }
   let retried = false;
-  let warning = options.checkOnStart ? await readiness() : null;
-  const mission = options.missionRoot && openMission(options.missionRoot, scope, limits);
+  let warning;
+  try {
+    audit('startup_validation', {});
+    if (scope.destination) {
+      webScope(scope, { S3_DESTINATION_BUCKET: scope.destination, S3_DESTINATION_REGION: scope.destinationRegion,
+        S3_SOURCE_OWNER: scope.owner, S3_DESTINATION_OWNER: scope.destinationOwner });
+      if (!options.missionRoot || !Object.values(limits).every(n => Number.isFinite(n) && n >= 0)) throw new Error();
+      console.log('Checking read access to both buckets. AWS request charges may apply.');
+      await checkBuckets({ ...options, limits });
+    }
+    mission = options.missionRoot && openMission(options.missionRoot, scope, limits);
+    audit('mission_evaluated', { step: step() });
+    warning = options.checkOnStart ? await readiness() : null;
+    if (warning && step() === 'assess') throw new Error('assessment_requires_model');
+  } catch (error) { mission?.close(); throw error; }
   let chat, active, running, origin, revision, closing = false, firstPage = 0;
   const createChat = () => investigation({ ...options, mission, firstPage, audit: (event, data) => audit(event, { revision, ...data }), limits, sensitive, protect });
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 }, async (req, res) => {
@@ -100,10 +127,16 @@ export async function startWeb(options) {
         return res.writeHead(204).end();
       }
       if (active) return deny(409);
-      if (req.url === '/retry' && warning && !retried && revision && input.revision === revision && Object.keys(input).length === 1) {
+      if (req.url === '/retry' && chat && warning && !retried && revision && input.revision === revision && Object.keys(input).length === 1) {
         retried = true;
         active = readiness();
-        try { warning = await active; } finally { active = null; }
+        try {
+          warning = await active;
+          if (!warning && scope.destination) {
+            await chat.close();
+            chat = createChat();
+          }
+        } finally { active = null; }
         return res.end(JSON.stringify({ warning, retried }));
       }
       if ((req.url === '/new' && !Object.keys(input).length) ||
@@ -126,7 +159,10 @@ export async function startWeb(options) {
         return res.writeHead(204).end();
       }
       const { question } = input;
-      const work = mission && ['/scan', '/verify', '/rescan'].includes(req.url);
+      const work = mission && ['/scan', '/verify', '/rescan', '/assess'].includes(req.url);
+      if (req.url === '/assess' && (warning || step() !== 'assess')) return deny(409);
+      if (scope.destination && ((req.url === '/ask' && !mission.state.assessment) ||
+          (req.url === '/verify' && step() !== 'verify') || (req.url === '/scan' && step() !== 'scan'))) return deny(409);
       if (!chat || input.revision !== revision) return deny(400);
       if (work ? Object.keys(input).length !== 1 :
           warning || req.url !== '/ask' || Object.keys(input).length !== 2 ||
@@ -145,6 +181,14 @@ export async function startWeb(options) {
       const abort = new AbortController();
       res.on('close', () => { if (!res.writableEnded) abort.abort(); });
       active = chat.ask(question, data => {
+        if (data.mission && warning && scope.destination) {
+          if (data.mission.next === 'assess') warning.impact = 'Your scan is saved. Assessment is required next and requires AI access. Planning and migration are blocked. Restore access, then retry.';
+          data.readiness = { warning, retried };
+        }
+        if (scope.destination && data.reason?.startsWith('provider_')) {
+          warning = startupWarning(provider, data.reason, step());
+          data.readiness = { warning, retried };
+        }
         if (!res.destroyed) res.write(JSON.stringify(data) + '\n');
       }, abort.signal, action);
       try {
@@ -171,8 +215,10 @@ export async function startWeb(options) {
     await chat?.close();
     mission?.close();
   }
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+  } catch (error) { mission?.close(); throw error; }
   origin = 'http://127.0.0.1:' + server.address().port;
   return { origin, code, shutdown, address: server.address() };
 }
@@ -194,8 +240,8 @@ async function main() {
   let scope, modelConfig, rates, limits;
   // These validators emit fixed messages containing variable names only.
   try {
-    scope = loadConfig();
-    modelConfig = loadModelConfig();
+    scope = webScope(loadConfig());
+    modelConfig = loadModelConfig(process.env, { optional: true });
     rates = downloadRates(process.env);
     limits = { ...WEB_LIMITS, ...webPolicy(process.env) };
   } catch (error) {
@@ -217,4 +263,12 @@ async function main() {
   for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => app.shutdown());
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  main().catch(() => { console.error('Cannot start. Check scope, local credentials, model and log permissions.'); process.exitCode = 1; });
+  main().catch(error => {
+    const message = {
+      source_bucket_check_failed: 'Check S3_BUCKET, region, owner and the read role’s scoped ListBucket permission.',
+      destination_bucket_check_failed: 'Check S3_DESTINATION_BUCKET, region, owner and the role’s destination ListBucket permission.',
+      assessment_requires_model: 'Startup stopped. Restore model access for assessment and restart.',
+      invalid_checkpoint: 'Saved evidence is invalid. Restore a valid private state directory before restarting.',
+    }[error.message];
+    cannotStart(message ?? 'Check local AWS credentials, audit permissions and private state. Close any other instance using this scope.');
+  });

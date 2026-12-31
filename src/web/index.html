@@ -13,6 +13,7 @@
 <div><input id="code" type="password" autocomplete="off" required><button>Connect</button></div>
 </form>
 <section hidden>
+
 <button id="reset">New conversation</button>
 <h1 id="scope"></h1>
 <aside id="readiness" role="alert" hidden>
@@ -25,14 +26,29 @@
 </aside>
 <p id="privacy"></p>
 <div id="mission" hidden>
-<h2>Investigation progress</h2>
+<p id="goal"></p>
+<div id="guide" hidden>
+<strong id="stage"></strong>
+<h2 id="nextAction"></h2>
+<p id="why"></p>
+</div>
+<h2>Measured evidence</h2>
 <strong id="inventory"></strong>
 <p id="snapshot"></p>
+<p id="findings"></p>
+<div id="interpretation" hidden><h2>AI assessment</h2><p id="assessment"></p></div>
 <p id="checks"></p>
 <div class="actions">
 <button id="scan">Start scan</button>
+<button id="assess" hidden>Start assessment</button>
 <button id="verify">Check for duplicates</button>
 <button id="rescan">Rescan</button>
+</div>
+<div id="verification" hidden>
+<strong id="activity" role="status"></strong>
+<progress id="meter" aria-label="Candidate data read in this batch"></progress>
+<div id="volumeRead"></div>
+<div id="timing"></div>
 </div>
 <p>Scans save metadata locally. Duplicate checks download candidates and may incur charges. Checks run within batches. Matches across batches remain unknown. Chat starts with the first batch. Switch batches to investigate later pages.</p>
 <p>Starting a job clears the current chat. Closing this tab stops work at the last checkpoint.</p>
@@ -65,10 +81,10 @@
 <button id="allow">Allow one read</button>
 </aside>
 <form id="ask">
-<label for="question">Ask about this scope</label>
+<label for="question">Ask a follow-up about the evidence</label>
 <div><input id="question" placeholder="How many objects are in the photos folder?" maxlength="2000" required autocomplete="off"><button>Ask</button></div>
 </form>
 </section>
-<p role="status"></p>
+<p id="status" role="status"></p>
 </main>
 </html>

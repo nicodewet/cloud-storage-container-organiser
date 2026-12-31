@@ -31,14 +31,14 @@ export function loadConfig(env = process.env) {
   return config;
 }
 
-export function loadModelConfig(env = process.env) {
+export function loadModelConfig(env = process.env, { optional = false } = {}) {
   const api = env.MODEL_API ?? 'openai';
   if (!['anthropic', 'openai'].includes(api)) throw new Error('MODEL_API must be "anthropic" or "openai".');
   const apiKeyEnv = api === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY';
-  if (!env[apiKeyEnv]) throw new Error(`Missing ${apiKeyEnv}. Use "npm run scan" to run without a model.`);
-  if (!env.MODEL_ID) throw new Error('Missing MODEL_ID.');
+  if (!optional && !env[apiKeyEnv]) throw new Error(`Missing ${apiKeyEnv}. Use "npm run scan" to run without a model.`);
+  if (!optional && !env.MODEL_ID) throw new Error('Missing MODEL_ID.');
   return {
-    model: env.MODEL_ID,
+    model: env.MODEL_ID ?? '',
     provider: {
       name: api,
       api: api === 'anthropic' ? 'anthropic' : 'responses',
@@ -65,7 +65,8 @@ export const WEB_LIMITS = Object.freeze({
   metadataBytes: 16 * 1024 * 1024,
   folderEntries: 100_000,
   contextBytes: 96 * 1024,
-  responseBytes: 256 * 1024,
+  initialResponseBytes: 256 * 1024,
+  responseBytes: 16 * 1024 * 1024,
   stateBytes: 32 * 1024 * 1024,
 });
 

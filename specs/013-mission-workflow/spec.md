@@ -125,7 +125,11 @@ exists, show where progress stops. Never simulate success.
   batches with fresh chat context. Identify partial analyses and unknown
   cross-batch matches. Never equate a finished scan with verified migration.
 - **FR-014** Provide progress, pause, cancel and explicit resume for bulk
-  scanning and duplicate checks. Preserve completed pages and successful
+  scanning and duplicate checks. Show activity and elapsed time beside
+  the action. During verification show batch coverage and candidate
+  progress. Label throughput-based time estimates with their scope
+  and indicate when remaining time is unknown.
+  Preserve completed pages and successful
   hashes for the active verification batch. Closing a browser or restarting
   must not silently replay a question or approve new work. Reject stale
   decisions, isolate scopes and guard concurrent writers. Explain when a
@@ -158,38 +162,38 @@ exists, show where progress stops. Never simulate success.
 ## Acceptance criteria
 
 Use synthetic fixtures and mocked services, including browser and direct
-backend tests. These criteria await implementation and verification.
+backend tests. See [local verification evidence](../DELIVERY.md#guided-workflow-verification).
 
-- [ ] **AC-001** Omit each bucket, alias the same bucket, deny either
+- [x] **AC-001** Omit each bucket, alias the same bucket, deny either
   access, time out a check or disable audit. Each launch fails safely
   with no listener, model request, inventory or write. Valid distinct
   buckets pass with read-only credentials.
-- [ ] **AC-002** With assessment next, simulate missing settings, bad key,
+- [x] **AC-002** With assessment next, simulate missing settings, bad key,
   unavailable model, exhausted quota and a timeout. Verify safe launch
   failure. Verify successful synthetic access without a balance lookup.
   With scan or verified completion next, verify a failed readiness check
   permits deterministic work and no further automatic model calls.
-- [ ] **AC-003** From a fresh scope, reach scan and assessment in the
+- [x] **AC-003** From a fresh scope, reach scan and assessment in the
   browser without CLI commands or typed questions. Verify one listing
   for unchanged evidence, separate facts and interpretation, a targeted
   follow-up and the next outstanding task.
-- [ ] **AC-004** Interrupt a scan, truncate a listing and exhaust quota
+- [x] **AC-004** Interrupt a scan, truncate a listing and exhaust quota
   during assessment. Verify visible gaps, blocked advancement, preserved
   usage and recovery without repeating valid work or leaking secrets.
-- [ ] **AC-005** Restart and reset chat. Verify isolated chat and resumed
+- [x] **AC-005** Restart and reset chat. Verify isolated chat and resumed
   progress. Change either bucket or prefix, mutate evidence, corrupt a
   checkpoint and submit concurrent retries. Verify isolation, invalidation
   or safe refusal and no duplicate advance.
-- [ ] **AC-006** Attempt to bypass prerequisites through the UI, direct
+- [x] **AC-006** Attempt to bypass prerequisites through the UI, direct
   requests and model instructions. Reject premature assessment completion,
   planning, approval and execution. Missing capabilities remain blockers.
-- [ ] **AC-007** Exercise simulated downstream outcomes. Only current
+- [x] **AC-007** Exercise simulated downstream outcomes. Only current
   successful reconciliation opens the completion summary. Reject stale
   approval, unresolved archives, failed verification and fabricated
   completion flags. Repeat end to end under SPEC-012 before claiming
   actual migration completion.
 
-- [ ] **AC-008** Simulate confirmed credit exhaustion with scan next and
+- [x] **AC-008** Simulate confirmed credit exhaustion with scan next and
   with assessment next. Verify disclosure before the synthetic request,
   no mission data transmitted and the FR-012 terminal message before any
   inventory listing or question. Check the billing link, persistent browser
@@ -199,21 +203,23 @@ backend tests. These criteria await implementation and verification.
   verification remaining and with a verified mission. Confirm neither
   requires payment to proceed or review results. Restore access and verify
   the warning clears.
-- [ ] **AC-009** Simulate ambiguous quota, generic HTTP 429, bad key,
+- [x] **AC-009** Simulate ambiguous quota, generic HTTP 429, bad key,
   unavailable model and timeout. Verify actionable, sanitised messages
   without a false claim of zero credit. Standalone CLI scan makes no
   provider requests.
 
-- [ ] **AC-010** Scan beyond one analysis batch. Switch batches without
+- [x] **AC-010** Scan beyond one analysis batch. Switch batches without
   relisting or carrying chat history. Resume a paginated scan after restart
   and verify saved totals, cursor privacy and scope isolation.
-- [ ] **AC-011** Pause during duplicate verification. Resume without
+- [x] **AC-011** Pause during duplicate verification. Resume without
   downloading completed batch members again. Cancel pending work and
   confirm that incomplete operations do not advance the checkpoint.
-- [ ] **AC-012** With small AWS and AI budgets, inspect costed decisions
+  Check that progress appears beside the action, estimates identify
+  the current batch and resumed totals exclude cached reads.
+- [x] **AC-012** With small AWS and AI budgets, inspect costed decisions
   before dispatch, check acceptance and denial, and verify cumulative
   estimates survive a new conversation, restart and rescan.
-- [ ] **AC-013** Exercise request timeouts, per-turn and cumulative limits,
+- [x] **AC-013** Exercise request timeouts, per-turn and cumulative limits,
   disk capacity, concurrent ownership and corrupt progress. Verify safe,
   visible failure and retained checkpoints.
 

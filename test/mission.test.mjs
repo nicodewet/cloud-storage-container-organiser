@@ -82,6 +82,11 @@ test('pausing verification keeps finished hashes and a fresh chat cannot erase c
   const next = await f.reset();
   assert.equal(next.mission.spend.downloads, content.length);
   const results = await run(f, next.revision, '/verify', () => true);
+  const { verification } = results.find(event => event.verification);
+  assert.equal(verification.cached, 1);
+  assert.equal(verification.files, 1);
+  assert.equal(verification.total, content.length);
+  assert.equal(verification.read, 0);
   assert.equal(results.at(-2).mission.verified, 1);
   assert.equal(f.requests.length, 3);
   const repeated = await run(f, next.revision, '/rescan');

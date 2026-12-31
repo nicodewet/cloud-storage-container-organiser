@@ -1,4 +1,4 @@
-// The ONLY module that talks to AWS. It exposes two operations: list and hash.
+// All AWS operations live here, including zero-key startup probes.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Transform, pipeline } from 'node:stream';
 import { createHash } from 'node:crypto';
@@ -90,7 +90,7 @@ export class ReadOnlyBucket {
   usage = { s3Requests: 0, downloadedBytes: 0 };
 
   // `credentials` and `transport` are replaced only by tests.
-  constructor(scope, limits, audit, { credentials, transport, web } = {}) {
+  constructor(scope, limits, audit, { credentials, transport, web, probe = false } = {}) {
     this.#web = web; this.#scope = scope; this.#limits = limits; this.#audit = audit;
     const charge = operation => {
       web?.checkTime();
@@ -103,6 +103,8 @@ export class ReadOnlyBucket {
       web.signal(),
       ...(options?.abortSignal ? [options.abortSignal] : []),
     ]) });
+    const policy = accessPolicy(scope);
+    if (probe) policy.Statement = policy.Statement.filter(statement => statement.Action === 's3:ListBucket');
     const assume = fromTemporaryCredentials({
       masterCredentials: web?.source,
       clientConfig: { region: scope.region, ...(web && {
@@ -118,11 +120,11 @@ export class ReadOnlyBucket {
       }) },
       params: {
         RoleArn: scope.roleArn, RoleSessionName: 'storage-assessor',
-        DurationSeconds: 3600, Policy: JSON.stringify(accessPolicy(scope)),
+        DurationSeconds: 3600, Policy: JSON.stringify(policy),
       },
     });
     this.#client = new S3Client({
-      region: scope.region, maxAttempts: 3, credentials: credentials ?? (async () => {
+      region: scope.region, maxAttempts: probe ? 1 : 3, credentials: credentials ?? (async () => {
         const temporary = await assume();
         web?.protect(temporary);
         return temporary;
@@ -133,6 +135,8 @@ export class ReadOnlyBucket {
     this.#client.config.requestHandler = {
       handle: async (request, options) => {
         const operation = assertAllowedRequest(request, scope);
+        if (probe && (operation !== 'ListObjectsV2' || String(request.query['max-keys']) !== '0' ||
+            request.headers['x-amz-expected-bucket-owner'] !== scope.owner)) throw new GuardrailError('invalid_bucket_probe');
         let cap = 4 * 1024 * 1024;
         if (operation === 'GetObject') {
           const object = this.#download.getStore();
@@ -158,9 +162,17 @@ export class ReadOnlyBucket {
     };
   }
 
+  async checkBucket(signal) {
+    const result = await this.#client.send(new ListObjectsV2Command({
+      Bucket: this.#scope.bucket, Prefix: this.#scope.prefix, MaxKeys: 0, ExpectedBucketOwner: this.#scope.owner,
+    }), { abortSignal: signal });
+    if (result.Name !== this.#scope.bucket || result.Contents?.length || result.KeyCount !== 0)
+      throw new GuardrailError('ambiguous_bucket_identity');
+  }
+
   async page(token, signal) {
     return this.#client.send(new ListObjectsV2Command({
-      Bucket: this.#scope.bucket, Prefix: this.#scope.prefix, ContinuationToken: token, MaxKeys: 1000,
+      Bucket: this.#scope.bucket, ExpectedBucketOwner: this.#scope.owner, Prefix: this.#scope.prefix, ContinuationToken: token, MaxKeys: 1000,
     }), { abortSignal: signal });
   }
 
@@ -193,12 +205,12 @@ export class ReadOnlyBucket {
   }
 
   /** Streams an object through SHA-256. Only the digest leaves this method. */
-  async sha256(object, signal) {
+  async sha256(object, signal, onBytes) {
     // Reserve the full size up front, so a failed download still uses up budget.
     if ((!this.#web?.reserveDownload || this.usage.s3Requests >= this.#limits.maxS3Requests) &&
         this.usage.downloadedBytes + object.size > this.#limits.maxDownloadBytes) throw new GuardrailError('download_budget_exhausted');
     const response = await this.#download.run(object, () => this.#client.send(new GetObjectCommand({
-      Bucket: this.#scope.bucket, Key: object.key, IfMatch: object.etag, // fails if changed since listing
+      Bucket: this.#scope.bucket, Key: object.key, ExpectedBucketOwner: this.#scope.owner, IfMatch: object.etag, // fails if changed since listing
     }), { abortSignal: signal }));
     const hash = createHash('sha256');
     let received = 0;
@@ -206,10 +218,34 @@ export class ReadOnlyBucket {
       received += chunk.length;
       if (received > object.size) { response.Body.destroy?.(); throw new GuardrailError('object_larger_than_listed'); }
       hash.update(chunk);
+      if (received < object.size) onBytes?.(received);
     }
     if (received !== object.size) throw new GuardrailError('incomplete_download');
     return hash.digest('hex');
   }
 
   close() { this.#client.destroy(); }
+}
+
+// Separate short-lived list-only sessions. The destination is never an agent tool.
+export async function checkBuckets({ scope, source, limits, audit, transport }) {
+  for (const [label, target] of [['source', scope], ['destination', {
+    bucket: scope.destination, region: scope.destinationRegion, owner: scope.destinationOwner,
+    prefix: '', roleArn: scope.roleArn,
+  }]]) {
+    const signal = AbortSignal.timeout(Math.min(15000, limits.requestMs));
+    let bucket, reserved = 0;
+    try {
+      audit('bucket_check', { label, listUsd: limits.listRate / 1000 });
+      bucket = new ReadOnlyBucket(target, { ...limits, maxS3Requests: Math.min(4, limits.maxS3Requests) },
+        (event, data) => audit(event, { ...data, label }), { transport, probe: true, web: {
+          source, signal: () => signal, protect() {}, checkTime: () => signal.throwIfAborted(),
+          reserve(n) { if ((reserved += n) > limits.transferBytes) throw new GuardrailError('transfer_limit'); },
+        } });
+      await bucket.checkBucket(signal);
+      audit('bucket_confirmed', { label });
+    } catch {
+      throw new GuardrailError(label + '_bucket_check_failed');
+    } finally { bucket?.close(); }
+  }
 }

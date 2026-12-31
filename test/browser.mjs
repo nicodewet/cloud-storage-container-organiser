@@ -96,6 +96,38 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await see('1 model request');
   assert.equal(mission.requests.length, 1);
 
+  const guided = await fixture(t, { missionRoot, destination: 'target-demo', wait: 1100, calls: [overview, null, null],
+    reply: 'Check possible archives. Which folders matter to you?' });
+  await connect(guided);
+  await see('Start with a scan');
+  assert.ok(await page.$eval('#ask', el => el.hidden));
+  await page.click('#scan');
+  await see('Review the scan with AI');
+  await page.waitForSelector('#assess:enabled');
+  await page.click('#assess');
+  await see('Check suspected duplicates');
+  await see('Which folders matter to you?');
+  await page.waitForSelector('#question:enabled');
+  await ask('What should I review first?');
+  await page.waitForSelector('#verify:enabled');
+  assert.equal(guided.requests.length, 1);
+  assert.match(guided.bodies.at(-1), /Which folders matter/);
+  await page.click('#verify');
+  await page.waitForSelector('#guide .actions + #verification', { visible: true });
+  await see('Group 1 of 1');
+  await see('Estimating batch time');
+  await see('left in this batch');
+  assert.ok(await page.$eval('#meter', el => el.value > 0 && el.value < el.max));
+  await see('Planning is blocked');
+  await page.waitForSelector('#verification', { hidden: true });
+
+  const large = await fixture(t, { budgets: { initialResponseBytes: 128 }, reply: 'Automatic reply' });
+  await connect(large);
+  await ask('Check stream');
+  await see('Automatic reply');
+  assert.ok(await page.$eval('#approval', el => el.hidden));
+  assert.equal(large.bodies.length, 1);
+
   const priced = await fixture(t, { calls: [verify], budgets: { maxDownloadBytes: content.length },
     objects: ['one/a', 'two/a'].map(name => ({ name, size: content.length })) });
   await connect(priced);

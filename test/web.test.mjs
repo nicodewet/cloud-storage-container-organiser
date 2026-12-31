@@ -431,3 +431,52 @@ test('download estimates use local rates and include nonstandard retrieval', asy
     } });
   await gate.request({ storageClass: 'STANDARD_IA', size: 2e9 }, {});
 });
+
+test('multi-megabyte responses need no decision or extra request', { timeout: 15000 }, async t => {
+  const f = await fixture(t, { api: 'responses' });
+  const text = 'Synthetic answer';
+  const bodies = mockResponses(t, f, () => completedItem({
+    type: 'message', id: 'msg_large', role: 'assistant', status: 'completed',
+    content: [{ type: 'output_text', text, annotations: [] }],
+  }, [{ type: 'response.output_text.delta', content_index: 0, delta: text, padding: 'x'.repeat(3 * 1024 * 1024) },
+    { type: 'response.output_text.done', content_index: 0, text }]));
+  const { limits } = await f.reset();
+  assert.equal(limits.responseBytes, 16 * 1024 * 1024);
+  const output = await f.ask('Show the answer');
+  assert.doesNotMatch(output, /"approval"/);
+  assert.equal(bodies.length, 1);
+  assert.equal(f.requests.length, 1);
+  assert.ok(output.includes(text));
+  const usage = JSON.parse(output.trim().split('\n').at(-1)).usage;
+  const size = f.audit().trim().split('\n').map(JSON.parse).find(e => e.event === 'provider_response_size').bytes;
+  assert.ok(size > 3 * 1024 * 1024 && size < limits.responseBytes);
+  assert.equal(usage.transferReserved, 4 * 1024 * 1024 + usage.inputReserved + size);
+  assert.doesNotMatch(f.audit(), /Synthetic answer|xxxx/);
+});
+
+test('oversized stream is refused above the safety ceiling', async t => {
+  const f = await fixture(t, { api: 'responses', budgets: { responseBytes: 80 } });
+  mockResponses(t, f, () => [{ type: 'error', message: 'PRIVATE-DETAIL'.repeat(100) }]);
+  await f.reset();
+  const result = await f.ask('check');
+  assert.match(result, /model_response_payload_limit/);
+  assert.doesNotMatch(result, /PRIVATE-DETAIL|"approval"/);
+});
+
+test('automatic buffering cannot bypass the cumulative transfer budget', async t => {
+  const f = await fixture(t, { api: 'responses', budgets: { transferBytes: 4600000 } });
+  mockResponses(t, f, () => [{ type: 'error', message: 'x'.repeat(500000) }]);
+  await f.reset();
+  const result = await f.ask('check');
+  assert.match(result, /transfer_limit/);
+  assert.doesNotMatch(result, /"approval"|xxxx/);
+});
+
+test('the response byte limit is inclusive across chunks', async () => {
+  const { boundedBody } = await import('../src/provider.mjs');
+  const chunks = [Buffer.from('ab'), Buffer.from('cd')];
+  assert.equal(await boundedBody(chunks, 4), 'abcd');
+  const received = [];
+  await assert.rejects(boundedBody(chunks, 3, 'payload_limit', n => received.push(n)), { code: 'payload_limit' });
+  assert.deepEqual(received, [2, 4]);
+});

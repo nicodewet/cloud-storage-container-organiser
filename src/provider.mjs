@@ -5,11 +5,13 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { GuardrailError } from './s3.mjs';
 
-export async function boundedBody(stream, limit) {
+export async function boundedBody(stream, limit, reason = 'payload_limit', onSize) {
   const chunks = [];
+  let size = 0;
   for await (const chunk of stream) {
-    limit -= chunk.length;
-    if (limit < 0) throw new GuardrailError('payload_limit');
+    size += chunk.length;
+    onSize?.(size); // The rejected chunk also crossed the network.
+    if (size > limit) throw new GuardrailError(reason);
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -73,7 +75,7 @@ async function requestModel(provider, key, body, signal, responseBytes, send = f
   });
   if (!response.ok) {
     if (response.status === 429 || [400, 404].includes(response.status)) {
-      const payload = await boundedBody(response.body, responseBytes);
+      const payload = await boundedBody(response.body, responseBytes, 'model_error_payload_limit');
       let reason;
       try { reason = failureReason(JSON.parse(payload)?.error); } catch { /* use HTTP status */ }
       if (reason) throw new GuardrailError(reason);
@@ -122,7 +124,7 @@ export async function openProvider({ provider, key, limits, usage, sensitive, re
       const active = signal();
       active.throwIfAborted();
       checkState();
-      const raw = await boundedBody(req, limits.contextBytes);
+      const raw = await boundedBody(req, limits.contextBytes, 'model_request_payload_limit');
       if (sensitive(raw)) throw new GuardrailError('sensitive_context');
       const body = JSON.parse(raw);
       const field = provider.api === 'responses' ? 'max_output_tokens'
@@ -133,15 +135,24 @@ export async function openProvider({ provider, key, limits, usage, sensitive, re
       if (input + usage.inputReserved > limits.maxInputTokens) throw new GuardrailError('input_token_limit');
       if (!Number.isSafeInteger(output) || output < 1) throw new GuardrailError('output_token_limit');
       body[field] = output;
-      reserve(input + limits.responseBytes);
+      let reserved = Math.min(limits.initialResponseBytes, limits.responseBytes);
+      reserve(input + reserved);
       usage.modelCalls++;
       usage.inputReserved += input;
       usage.outputReserved += output;
       await account?.('model', { input, output });
       active.throwIfAborted();
       audit('provider_attempt', { ...usage });
-      const response = await requestModel(provider, key, body, AbortSignal.any([active, AbortSignal.timeout(limits.requestMs)]), limits.responseBytes);
-      const data = await boundedBody(response.body, limits.responseBytes);
+      const requestSignal = AbortSignal.any([active, AbortSignal.timeout(limits.requestMs)]);
+      const response = await requestModel(provider, key, body, requestSignal, reserved);
+      // Count stream framing too. Reserve only the additional transfer as it arrives.
+      const data = await boundedBody(response.body, limits.responseBytes, 'model_response_payload_limit', size => {
+        if (size <= reserved) return;
+        reserve(size - reserved);
+        reserved = size;
+      });
+      checkState(reserved);
+      audit('provider_response_size', { bytes: Buffer.byteLength(data) });
       if (sensitive(data)) throw new GuardrailError('sensitive_response');
       if (provider.api === 'responses') checkResponsesStream(data);
       checkState();

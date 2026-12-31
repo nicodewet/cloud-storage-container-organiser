@@ -54,7 +54,11 @@ Run `npm test` for CLI and web backend checks. The
 [mission tests](../test/mission.test.mjs) use private temporary directories
 and synthetic listings. They exercise restart, spending approvals, batch
 selection, timeout and cancellation without a provider account or AWS.
-Run the browser suite separately to reduce resource contention. [Web fixtures](../test/fixture.mjs)
+Run the [guided workflow tests](../test/workflow.test.mjs) separately
+with `node --test test/workflow.test.mjs` or as part of the main suite.
+They use local fixtures, including the bucket and provider checks. The
+Firefox suite exercises the recommended action sequence through the
+planning blocker. Run the browser suite separately to reduce contention. [Web fixtures](../test/fixture.mjs)
 inject synthetic S3 transport and a scripted loopback provider. Tests of
 external authentication intercept fetch before dispatch.
 

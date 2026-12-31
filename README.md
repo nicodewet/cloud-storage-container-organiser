@@ -17,15 +17,16 @@ web application keep separate inventories.
 **AI assessment and web conversation require a working provider API key,
 model access and available API quota.** A key alone does not establish
 availability. ChatGPT billing is separate from OpenAI API billing.
-At startup the web app sends one small test request to the selected
+When model settings are present the web app sends one small test request to the selected
 provider. This can incur API charges. No S3 data is sent. The check
 tests current access and cannot measure your remaining balance.
 Use `npm run scan` without a model. AWS charges can apply.
 
-The [planned workflow](specs/013-mission-workflow/spec.md) will require
-two distinct, pre-existing buckets before application startup and guide
-you from scan and assessment through approval, migration and verification.
-The current release has no destination setting.
+**Web startup requires two existing buckets.** Set `S3_BUCKET` and
+`S3_DESTINATION_BUCKET` in the private `.env` file and review the
+[read-only prerequisites](docs/CONFIGURATION.md#web-prerequisites).
+The app checks both buckets before testing model access. It never creates
+buckets or changes permissions. Standalone CLI reports only need the source.
 
 ## Getting Started
 
@@ -35,35 +36,42 @@ The current release has no destination setting.
 
 ## Interactive investigation
 
-Set the selected provider key in your shell or private `.env` file. After [configuration](docs/CONFIGURATION.md#web-session), run
+After [configuration](docs/CONFIGURATION.md#web-session), run
 
 ```bash
 npm run web
 ```
 
 Check the terminal for the API result. Open the printed 127.0.0.1 address
-and enter the private code. If access failed, the browser explains the
-impact before you ask a question. Questions are disabled. You can still
-scan and check duplicates in the browser. Resolve the issue and select
-**Retry API check** once, or restart after changing settings.
+and enter the private code. If AI access fails with a scan pending,
+you can still scan. If assessment is the next required step at startup,
+fix model access and relaunch. Progress is retained.
 
 Check the bucket, prefix, provider and [cost assumptions](docs/CONFIGURATION.md#web-session).
 The initial spending thresholds are **US$10 for AWS and US$5 for AI**.
 Change them in your private `.env` before starting. The estimates use
 illustrative rates and cannot guarantee your bill.
 
-1. Select **Start scan** to list metadata. The browser shows saved pages,
-   object counts, volume and estimated charges. A first question can also
-   start the scan.
-2. Select **Check for duplicates** to download candidate files for local
-   verification. This can incur substantial transfer charges. Analysis
-   runs in bounded batches. Cross-batch matches remain unknown.
-3. Use **Pause** or close the browser to stop at a checkpoint. Reconnect
-   and resume the scan or checks. **Cancel** ends the active operation and
-   preserves completed evidence. An interrupted file starts again.
-4. Ask about the saved listing. Switch batches when prompted to inspect
-   later pages in a new conversation. Use **Rescan** after source changes
-   to replace saved inventory and verification progress.
+1. Select **Start scan**. The app lists source metadata without AI.
+2. Select **Start assessment**. The model reviews inventory measurements
+   and investigates the first batch. The baseline assessment cannot
+   download object contents. Review measured evidence separately from
+   AI interpretation.
+3. Ask follow-up questions or select **Check for duplicates**. This can
+   download candidate files. Review the estimated AWS costs. Matches
+   across batches remain unresolved. The app explains why planning is
+   blocked when the available checks finish.
+
+Follow progress just below the action buttons. Duplicate checks show elapsed
+time and estimate time remaining for the current batch from observed
+throughput. File sizes, skipped reads, approvals and network speed can
+change the estimate. Later batches have unknown download volumes.
+The app hashes file streams, including ZIPs, without extracting archives
+or saving file contents to disk.
+
+Pause a scan or duplicate check to resume it later. Closing the browser
+stops active work. Completed pages and active batch hashes survive restart.
+Use **Rescan** after source changes. Switching chat batches resets chat.
 
 Starting a job clears the chat. Inventory metadata and progress are sensitive
 and persist locally under `state/investigations/`.
@@ -81,6 +89,10 @@ When duplicate verification would exceed a
 download or transfer threshold, review the estimated cost and choose
 **Allow one read** or **Decline**. Check the [pricing assumptions](docs/CONFIGURATION.md#download-approval)
 before relying on the estimate.
+
+The app handles [large AI responses](docs/CONFIGURATION.md#large-model-responses)
+automatically within the existing spending and transfer budgets.
+
 Only matching SHA-256 sets establish verified duplicates. Read warnings
 before interpreting counts.
 
