@@ -19,6 +19,6 @@
     "@smithy/core": "3.43.3"
   },
   "devDependencies": {
-    "puppeteer-core": "^24.43.1"
+    "puppeteer-core": "^24.31.0"
   }
 }

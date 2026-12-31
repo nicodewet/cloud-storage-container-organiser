@@ -154,7 +154,7 @@ export async function startWeb(options) {
         catch { return deny(400); }
       }
       if (req.url === '/manifest') {
-        if (!chat || input.revision !== revision || !mission || Object.keys(input).length !== 1) return deny(409);
+        if (!chat || input.revision !== revision || !mission || mission.recheck || Object.keys(input).length !== 1) return deny(409);
         const plan = mission.planningRecord?.();
         if (!plan) return res.writeHead(409, {'content-type':'application/json'}).end(JSON.stringify({blockers:[{code:'planning_record_missing'}]}));
         if (!plan.ready) return res.writeHead(409, {'content-type':'application/json'}).end(JSON.stringify({blockers:plan.blockers}));
@@ -177,20 +177,24 @@ export async function startWeb(options) {
         const meta = mission?.state.manifest;
         const plan = mission?.planningRecord?.();
         const currentPlanDigest = plan && createHash('sha256').update(JSON.stringify(plan)).digest('hex');
-        if (!meta || meta.digest !== input.digest || meta.planDigest !== currentPlanDigest) return deny(409);
-        const stored = mission.currentManifest(meta.planDigest);
-        if (!stored) return deny(409);
-        return res.end(JSON.stringify(manifestPage(stored,input.page)));
+        if (!meta || mission.recheck || meta.digest !== input.digest || meta.planDigest !== currentPlanDigest) return deny(409);
+        try {
+          const stored = mission.currentManifest(meta.planDigest);
+          if (!stored) return deny(409);
+          return res.end(JSON.stringify(manifestPage(stored,input.page)));
+        } catch { return deny(409); }
       }
       if (req.url === '/manifest-canonical') {
         if (!chat || input.revision !== revision || Object.keys(input).length !== 2 || typeof input.digest !== 'string') return deny(400);
         const meta = mission?.state.manifest;
         const plan = mission?.planningRecord?.();
         const currentPlanDigest = plan && createHash('sha256').update(JSON.stringify(plan)).digest('hex');
-        if (!meta || meta.digest !== input.digest || meta.planDigest !== currentPlanDigest) return deny(409);
-        const stored = mission.currentManifest(meta.planDigest);
-        if (!stored) return deny(409);
-        return res.end(JSON.stringify({digest:stored.digest, manifest:JSON.parse(stored.canonical)}));
+        if (!meta || mission.recheck || meta.digest !== input.digest || meta.planDigest !== currentPlanDigest) return deny(409);
+        try {
+          const stored = mission.currentManifest(meta.planDigest);
+          if (!stored) return deny(409);
+          return res.end(JSON.stringify({digest:stored.digest, manifest:JSON.parse(stored.canonical)}));
+        } catch { return deny(409); }
       }
       if (req.url === '/retry' && chat && warning && !retried && revision && input.revision === revision && Object.keys(input).length === 1) {
         retried = true;

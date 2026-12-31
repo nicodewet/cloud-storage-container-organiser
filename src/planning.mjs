@@ -22,7 +22,7 @@ function evidenceBlockers(state) {
 }
 
 export function makePlan(mission, options = {}) {
-  if (!mission || mission.state.stale) throw new GuardrailError('planning_evidence_unavailable');
+  if (!mission || mission.state.stale || mission.recheck) throw new GuardrailError('planning_evidence_unavailable');
   const state = mission.state;
   const blockers = evidenceBlockers(state);
   if ((state.classification?.totals?.review?.count ?? 0) > 0) blockers.push(blocker('uncertain_classification_requires_resolution'));

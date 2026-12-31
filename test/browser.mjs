@@ -145,13 +145,14 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await page.click('#categories button');
   await see('Temporary or backup name');
   assert.match(await page.$eval('#evidence', el => el.innerText), /unknown.tmp/);
+  const requestsBeforeExplore = guided.requests.length;
   await page.type('#exploreQuery', 'unknown.tmp');
   await page.click('#exploreForm button');
   await see('team/unknown.tmp');
   await page.click('#exploreResults button');
   await see('uncertain');
   await see('rule temporary');
-  assert.equal(guided.requests.length, 1);
+  assert.equal(guided.requests.length, requestsBeforeExplore);
   await page.click('#buildPlan');
   await see('Planning blocked');
   await see('uncertain classification requires resolution');

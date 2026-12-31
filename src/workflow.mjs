@@ -9,6 +9,7 @@ export function nextAction(state, downstream) {
   if (!state.global && (state.count !== undefined || state.offset < state.pages)) return 'verify';
   if (state.global && !state.classification) return 'classify';
   if (state.classification?.incomplete || state.classification?.totals.review.count) return 'blocked';
+  if (state.planning?.ready) return state.manifest ? 'approval' : 'manifest';
   if (state.global?.incomplete || state.skipped || !downstream) return 'blocked';
   const { manifest, approval, reconciliation } = downstream;
   if (!manifest?.digest || !manifest.scope || manifest.scope !== downstream.scope ||

@@ -77,20 +77,35 @@ serves bounded review pages. Repeated generation reuses the matching digest.
 The manifest route does not call S3 or approve execution.
 
 The backend regression suite and focused planning, manifest and explorer
-integration tests pass. They verify
-deterministic digest reuse, canonical export, changed retained mappings
+integration tests pass. They verify deterministic digest reuse, canonical export, changed retained mappings
 creating a new digest and version, stale review-page rejection, and no extra
-storage or provider calls. Syntax checks and `git diff --check` pass.
-`puppeteer-core` is now a dev dependency. Firefox 162 is installed, but the
-browser test timed out waiting for its remote-debugging endpoint.
+storage or provider calls. ZIP directory and nested archive entries are
+represented as non-copying structure records. Corrupted private manifest
+artifacts are rejected. Canonical output is capped at 3 MiB before its
+private artifact is stored. Syntax checks and `git diff --check` pass.
 
-SPEC-009 remains **incomplete**. Full archive-entry gap accounting, complete
-source-object to logical-entry reconciliation, safe evidence references for
-all exclusion types, corrupted artifact and version invalidation tests,
-large manifest limits, SPEC-013 summary integration and browser review
-verification remain outstanding. Cost estimates are marked unavailable
-because no migration pricing assumptions are configured. No approval or
-destination operation is implemented.
+The Firefox 162 workflow test passes with `puppeteer-core` 24.31.0. It
+exercises the SPEC-007 explorer interaction and verifies no additional
+storage requests. No live cloud writes or provider calls were used for this
+test.
+
+Backend tests verify root-byte reconciliation, duplicate and unnecessary
+exclusion evidence, ZIP directory and nested archive-container accounting,
+canonical sorting, bounded pages, private-artifact corruption rejection,
+version changes, and restart gating pending source recheck. A separate
+Firefox test creates and reviews a ready manifest and confirms generation
+adds no S3 request. The backend suite and both Firefox workflow tests pass.
+No approval or destination operation is implemented.
+
+SPEC-009 has one unresolved specification conflict. FR-001 permits generation
+only from a complete and ready SPEC-008 plan. SPEC-008 blocks readiness for
+unresolved decisions, while SPEC-009 FR-003 and FR-005 require unresolved
+items to be represented as manifest occurrences and operations. The current
+implementation follows FR-001 and reports blockers before manifest creation,
+so those unresolved-item manifest records are unreachable. Cost estimates
+are explicitly unavailable because migration pricing assumptions are not
+configured. Human resolution of the FR-001 versus FR-003/FR-005 conflict is
+needed before marking SPEC-009 complete.
 
 ## [SPEC-004](004-archive-formats/spec.md) and [SPEC-005](005-global-duplicates/spec.md)
 

@@ -303,6 +303,8 @@ function showMission(m) {
         (m.global?.incomplete ? 'Coverage remains incomplete. ' : '') + (m.recheck ? 'AWS listing charges may apply during validation.' : '')],
       verify: ['4 · Compare', 'Find duplicates across all files', ''],
       complete: ['Verified complete', 'No further action required', 'Integrity and accounting verified against the approved manifest ' + (m.reconciliation?.digest ?? '')],
+      manifest: ['6 · Manifest', 'Review the deterministic manifest', 'The plan is ready. Generate and review its immutable, read-only manifest before the separate approval step.'],
+      approval: ['7 · Approval', 'Manifest ready for approval', 'The manifest is saved and bound to this scope. The explicit approval step is not implemented yet. No migration has run.'],
       reconcile: ['Verify', 'Reconciliation required', 'Verify retained files and exclusions before completing the migration.'],
       blocked: ['5 · Review', 'Planning is blocked', 'Review the findings below. Planning is not yet available. No files have been excluded or moved.'],
     };
