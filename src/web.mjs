@@ -159,7 +159,8 @@ export async function startWeb(options) {
         return res.writeHead(204).end();
       }
       const { question } = input;
-      const work = mission && ['/scan', '/verify', '/rescan', '/assess'].includes(req.url);
+      const work = mission && ['/scan', '/archives', '/verify', '/rescan', '/assess'].includes(req.url);
+      if (req.url === '/archives' && (!mission || step() !== 'archives')) return deny(409);
       if (req.url === '/assess' && (warning || step() !== 'assess')) return deny(409);
       if (scope.destination && ((req.url === '/ask' && !mission.state.assessment) ||
           (req.url === '/verify' && step() !== 'verify') || (req.url === '/scan' && step() !== 'scan'))) return deny(409);

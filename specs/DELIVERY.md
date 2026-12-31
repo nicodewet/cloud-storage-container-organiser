@@ -4,6 +4,42 @@
 All 21 acceptance criteria have recorded evidence. [SPEC-013](013-mission-workflow/spec.md)
 is complete for the specified local investigation scope.
 
+## [SPEC-003](003-zip-investigation/spec.md) · ZIP inspection
+
+Implemented for the web workflow. All 95 backend tests and the separate
+Firefox test passed using synthetic services.
+
+- AC-001 · [Archive tests](../test/zip.test.mjs) verify sparse offsets
+  beyond 4 GiB, ZIP64 entry fields, nested stored and deflated ZIPs,
+  selective range reads, duplicate names, ancestry and integrity checks.
+- AC-002 · The same tests cover path traversal, special entries,
+  encryption, corruption, unsupported methods, sensitive names, package
+  markers and resource limits.
+- AC-003 · The workflow tests exercise prerequisite enforcement, cost
+  approvals, pause and restart, private reports, corruption rejection,
+  source invalidation and rescan cleanup. [Firefox](../test/browser.mjs)
+  checks the guided action, media totals and transition to comparison.
+
+No live bucket or provider was used. See [inspection limits](../docs/CONFIGURATION.md#zip-inspection).
+This is directory evidence. Comparing individual files across archives
+and standalone objects remains SPEC-005. Additional formats are SPEC-004.
+
+## [SPEC-002](002-logical-inventory/spec.md) · Root inventory
+
+Implemented and verified with synthetic services. All 88 backend tests
+and the separate Firefox test passed.
+
+- AC-001 · [Mission tests](../test/mission.test.mjs) cover mixed pages,
+  exact provenance, source metadata changes and aggregate privacy.
+- AC-002 · Mission tests cover scope isolation, corrupt checkpoints,
+  51,000 objects, restart, hash reuse and cumulative charges. The
+  [workflow tests](../test/workflow.test.mjs) cover source invalidation.
+- AC-003 · [Firefox](../test/browser.mjs) shows ZIP and unknown categories
+  and the whole-object warning before the first candidate read.
+
+SPEC-002 covers listing metadata. See SPEC-003 for archive entries.
+No live scan, archive reads or migration were performed.
+
 ## Duplicate check progress
 
 87 backend tests and the separate Firefox test passed with synthetic
@@ -223,14 +259,14 @@ scripted local model. See [reproduction instructions](../docs/DEVELOPMENT.md#loc
 
 ## Approved roadmap
 
-Identifiers are stable. SPEC-001 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
+Identifiers are stable. SPEC-001, SPEC-013, SPEC-002 and SPEC-003 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
 
 | ID | Outcome | Depends on |
 | --- | --- | --- |
 | SPEC-001 | Local, protected multi-turn investigation with existing tools, evidence, progress and errors | CLI assessor |
 | [SPEC-013](013-mission-workflow/spec.md) | Validate both buckets and required services before startup, resume mission state, guide UI scan and assessment and enforce prerequisites | SPEC-001 |
-| SPEC-002 | Extend mission checkpoints with persistent logical inventory, source identity, provenance, mixed and unknown types, coverage gaps, evidence invalidation and cumulative usage accounting | SPEC-013 |
-| SPEC-003 | Recursive ZIP/ZIP64 investigation and safe selective entry reads. Preserve packaged documents intact, track sizes, integrity and unresolved contents | SPEC-002 |
+| [SPEC-002](002-logical-inventory/spec.md) | Extend mission checkpoints with persistent logical inventory, source identity, provenance, mixed and unknown types, coverage gaps, evidence invalidation and cumulative usage accounting | SPEC-013 |
+| [SPEC-003](003-zip-investigation/spec.md) | Recursive ZIP/ZIP64 investigation and safe selective entry reads. Preserve packaged documents intact, track sizes, integrity and unresolved contents | SPEC-002 |
 | SPEC-004 | Extend nested investigation to TAR, GZIP, TAR.GZ, 7z, RAR and discovered formats with bounded sequential processing where needed | SPEC-003 |
 | SPEC-005 | Global deterministic duplicate verification across standalone and nested files, archives, trees and backups. Identify partial overlap, unique content, context and potential savings | SPEC-002, SPEC-003 |
 | SPEC-006 | Configurable evidence-based unnecessary file classification across all logical files, with sidecar protection and uncertain cases for review | SPEC-002, SPEC-003 |

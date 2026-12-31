@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { nextAction, workflowSummary } from './workflow.mjs';
+import { hint, inventoryTotals, rootRecord } from './inventory.mjs';
 import { GuardrailError } from './s3.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -51,6 +52,15 @@ export function openMission(root, scope, limits) {
   }
   const blank = () => ({ pages: 0, offset: 0, count: 0, bytes: 0, disk: 0, complete: false,
     fingerprint: digest(id), archives: 0, empty: 0, verified: 0, nextGroup: 0, skipped: 0, started: Date.now() });
+  let totals = inventoryTotals();
+  function validatePage(page) {
+    if (!Array.isArray(page) || page.length > 1000 || page.some(o =>
+      typeof o?.key !== 'string' || !o.key.startsWith(scope.prefix ?? '') || !integer(o.size))) invalid();
+  }
+  function include(page) {
+    totals.add(page);
+    Object.assign(state, totals.summary());
+  }
   let state;
   let failed = false;
   function save() {
@@ -71,13 +81,23 @@ export function openMission(root, scope, limits) {
       state.skipped, state.started, state.spend.aws, state.spend.model, state.spend.calls, state.spend.attempts, state.spend.downloads].every(integer) ||
       state.offset > state.pages || typeof state.complete !== 'boolean' || state.disk > limits.inventoryDiskBytes) invalid();
     if (state.complete && !state.pages) invalid();
-    let fingerprint = digest(id), count = 0, bytes = 0;
+    let fingerprint = digest(id), count = 0, bytes = 0, checkedZips = 0;
+    const rebuilt = zipTotals();
     for (let i = 0; i < state.pages; i++) {
       const page = read('page-' + i);
+      validatePage(page);
+      include(page);
       fingerprint = digest([fingerprint, page]);
       count += page.length;
-      for (const object of page) bytes += object.size;
+      for (const object of page) {
+        bytes += object.size;
+        if (checkedZips >= (state.zip?.done ?? 0) || hint(object) !== 'zip') continue;
+        const report = read('zip-' + checkedZips++);
+        if (report.root !== rootRecord(scope, object).id) invalid();
+        addZip(rebuilt, report.summary);
+      }
     }
+    if (state.zip && digest(rebuilt) !== digest(state.zip)) invalid();
     if (state.count !== count || bytes !== state.bytes || state.fingerprint !== fingerprint ||
         (state.assessment && (!state.complete || state.assessment.basis !== fingerprint))) invalid();
   } catch (error) { close(); throw error; }
@@ -86,6 +106,7 @@ export function openMission(root, scope, limits) {
   function summary() {
     if (failed) return undefined;
     const { token, fingerprint, assessment, ...safe } = state;
+    if (state.stale) delete safe.zip;
     return { ...safe, recheck, destination: scope.destination, ...workflowSummary(state),
       assessment: assessment?.text };
   }
@@ -96,14 +117,16 @@ export function openMission(root, scope, limits) {
     const bytes = state.bytes + objects.reduce((n, o) => n + o.size, 0);
     if (disk > limits.inventoryDiskBytes || !integer(bytes)) throw new GuardrailError('inventory_disk_or_size_limit');
     if (failed) throw new GuardrailError('checkpoint_write_failed');
+    validatePage(objects);
     write('page-' + state.pages, objects);
+    include(objects);
     state.fingerprint = digest([state.fingerprint, objects]);
-    for (const o of objects) {
-      if (/\.(zip|7z|rar|tar|gz|tgz)$/i.test(o.key)) state.archives++;
-      if (o.size === 0 && !o.key.endsWith('/')) state.empty++;
-    }
     Object.assign(state, { pages: state.pages + 1, count: state.count + objects.length, bytes, disk, complete, token });
     save();
+  }
+  function logicalPage(index) {
+    if (failed || recheck || state.stale || !integer(index) || index >= state.pages) invalid();
+    return read('page-' + index).map(object => rootRecord(scope, object));
   }
   function window(accept, forChat, first = 0) {
     if (failed) throw new GuardrailError('checkpoint_write_failed');
@@ -121,12 +144,40 @@ export function openMission(root, scope, limits) {
     }
     return { objects, end, truncated: !state.complete || start > 0 || end < state.pages };
   }
+  function zipTotals() {
+    return { done: 0, files: 0, folders: 0, bytes: 0, nested: 0, incomplete: 0, types: {}, issues: {} };
+  }
+  function addZip(totals, summary) {
+    totals.done++;
+    if (Object.keys(summary.issues).length) totals.incomplete++;
+    for (const key of ['files', 'folders', 'bytes', 'nested']) {
+      totals[key] += summary[key];
+      if (!integer(totals[key])) invalid();
+    }
+    for (const group of ['types', 'issues'])
+      for (const [key, n] of Object.entries(summary[group])) totals[group][key] = (totals[group][key] ?? 0) + n;
+  }
+  function recordZip(report) {
+    if (failed || recheck || state.stale || !state.complete) invalid();
+    const totals = structuredClone(state.zip ?? zipTotals());
+    if (totals.done >= (state.types?.zip?.count ?? 0)) invalid();
+    const disk = state.disk + Buffer.byteLength(JSON.stringify(report)) + 256;
+    if (disk > limits.inventoryDiskBytes) throw new GuardrailError('inventory_disk_or_size_limit');
+    const name = 'zip-' + totals.done;
+    addZip(totals, report.summary);
+    write(name, report);
+    state.disk = disk;
+    state.zip = totals;
+    save();
+  }
   function reset() {
     recheck = false;
     const previous = state;
+    totals = inventoryTotals();
     state = { ...blank(), spend: state.spend };
     save();
     for (let i = 0; i < previous.pages; i++) unlinkSync(join(dir, 'page-' + i));
+    for (let i = 0; i < (previous.zip?.done ?? 0); i++) unlinkSync(join(dir, 'zip-' + i));
     clearHashes();
   }
   const hashes = new Map();
@@ -159,7 +210,7 @@ export function openMission(root, scope, limits) {
     state.nextGroup = index + 1;
     save();
   }
-  return { close, save, append, window, reset, summary, cached, remember, checkpoint,
+  return { close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
     get recheck() { return recheck; },
     checked() { recheck = false; },
     invalidate() {

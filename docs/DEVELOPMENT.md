@@ -54,6 +54,9 @@ Run `npm test` for CLI and web backend checks. The
 [mission tests](../test/mission.test.mjs) use private temporary directories
 and synthetic listings. They exercise restart, spending approvals, batch
 selection, timeout and cancellation without a provider account or AWS.
+Run `node --test test/zip.test.mjs` for ZIP directory, integrity, security
+and workflow coverage. The synthetic ZIP64 fixture places the directory
+above 4 GiB using virtual offsets. It does not allocate a multi-GB file.
 Run the [guided workflow tests](../test/workflow.test.mjs) separately
 with `node --test test/workflow.test.mjs` or as part of the main suite.
 They use local fixtures, including the bucket and provider checks. The

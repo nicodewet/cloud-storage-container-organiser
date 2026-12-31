@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { zip } from './zip-fixture.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -96,7 +97,9 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await see('1 model request');
   assert.equal(mission.requests.length, 1);
 
-  const guided = await fixture(t, { missionRoot, destination: 'target-demo', wait: 1100, calls: [overview, null, null],
+  const archive = zip([{ name: 'inside.jpg', body: 'synthetic' }]);
+  const guided = await fixture(t, { missionRoot, destination: 'target-demo', wait: 1100,
+    objects: ['photos.zip', 'copy.zip', 'photo.jpg', 'unknown'].map(name => ({ name, size: archive.length })), objectData: () => archive, calls: [overview, null, null],
     reply: 'Check possible archives. Which folders matter to you?' });
   await connect(guided);
   await see('Start with a scan');
@@ -105,13 +108,23 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await see('Review the scan with AI');
   await page.waitForSelector('#assess:enabled');
   await page.click('#assess');
-  await see('Check suspected duplicates');
+  await see('Inspect ZIP contents');
+  await see('2 possible archives');
+  await see('ZIP archives');
+  await see('Unknown type');
+  assert.ok(await page.$eval('#verify', el => el.hidden));
   await see('Which folders matter to you?');
   await page.waitForSelector('#question:enabled');
   await ask('What should I review first?');
-  await page.waitForSelector('#verify:enabled');
+  await page.waitForSelector('#archives:enabled');
   assert.equal(guided.requests.length, 1);
   assert.match(guided.bodies.at(-1), /Which folders matter/);
+  await page.click('#archives');
+  await see('2 files listed');
+  await see('Images 2');
+  await see('Compare whole S3 objects only');
+  assert.match(await page.$eval('#guide', el => el.innerText), /cannot find matching photos/);
+  await page.waitForSelector('#verify:enabled');
   await page.click('#verify');
   await page.waitForSelector('#guide .actions + #verification', { visible: true });
   await see('Group 1 of 1');

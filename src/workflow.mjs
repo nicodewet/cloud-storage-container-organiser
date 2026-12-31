@@ -3,8 +3,9 @@
 export function nextAction(state, downstream) {
   if (!state.complete) return 'scan';
   if (!state.assessment) return 'assess';
+  if ((state.zip?.done ?? 0) < (state.types?.zip?.count ?? 0)) return 'archives';
   if (state.offset < state.pages) return 'verify';
-  if (state.skipped || !downstream) return 'blocked';
+  if (state.zip?.incomplete || state.skipped || !downstream) return 'blocked';
   const { manifest, approval, reconciliation } = downstream;
   if (!manifest?.digest || !manifest.scope || manifest.scope !== downstream.scope ||
       !manifest.destination || manifest.destination !== downstream.destination ||

@@ -168,15 +168,49 @@ for the call.
 With a valid saved scan, select **Start assessment** to retry. For chat,
 start a new conversation and narrow the question. Retrying can incur charges.
 
+### ZIP inspection
+
+After assessment the web app offers inspection for names ending in
+`.zip` or `.zip64`, ignoring case. It checks directory structure before
+counting entries. Other extensions, disguised archives and non-UTF-8
+entry names may need separate investigation. A missing candidate count
+cannot establish archive-free coverage.
+
+The outer ZIP can be larger than memory. The reader starts with at most
+4 KiB at the end, extends up to 65,557 bytes for comments and requests
+additional directory and nested entry ranges as needed. Small archives
+can fit entirely in the first range. No extracted files are written.
+Each range uses the listed ETag and counts towards the existing AWS
+request, download, transfer and spending limits, including retries.
+
+The following safety limits apply to each outer ZIP and its descendants.
+
+| Resource | Limit |
+| --- | --- |
+| Directory metadata | 8 MiB, 10,000 entries, 4 MiB of encoded names |
+| Entry name | 1,024 bytes |
+| ZIP nesting below root | 4 levels |
+| Selected entry | 32 MiB compressed and 32 MiB expanded |
+| Cumulative selected expansion | 128 MiB |
+| Expansion ratio | 200 to 1 |
+
+The selected-entry size limits do not restrict the size of a video
+listed by directory metadata alone. Stored and deflated ZIP entries
+are supported. Encrypted, unsafe, unsupported or over-limit entries
+leave explicit gaps. A failed directory can leave the entire ZIP
+unresolved. The app saves completed reports including these gaps.
+Resuming retries an interrupted root, which can repeat charges.
+Rescan replaces reports and retains spending totals.
+
 ### Download approval
 
 The session view uses decimal GB (1 GB = 1,000,000,000 bytes). Initial
 download and transfer thresholds are 1,000 GB and 1,100 GB respectively.
 Downloads count towards both. Charges can accrue before any prompt.
-A duplicate check pauses before an S3 GET that would exceed either data
+A ZIP inspection or duplicate check pauses before an S3 GET that would exceed either data
 threshold. Each approval covers one attempt, including its transfer reservation.
 Retries are assessed again. Declining skips further over-budget reads in
-this conversation or stops the current verification job. A disconnect or expired execution timer cancels the
+this conversation or stops the current job. A disconnect or expired execution timer cancels the
 pending read. Unread files remain unverified. CLI limits are unchanged.
 
 The estimate covers the entire proposed GET, not just the excess. The

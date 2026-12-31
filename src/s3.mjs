@@ -204,6 +204,32 @@ export class ReadOnlyBucket {
     return { objects, truncated };
   }
 
+  async range(object, start, length, signal) {
+    if (!object.etag || !Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length) ||
+        length < 1 || length > 32 * 1024 * 1024 || start > object.size - length)
+      throw new GuardrailError('invalid_archive_range');
+    signal.throwIfAborted();
+    const end = start + length - 1;
+    const result = await this.#download.run({ ...object, size: length }, () => this.#client.send(new GetObjectCommand({
+      Bucket: this.#scope.bucket, Key: object.key, ExpectedBucketOwner: this.#scope.owner,
+      IfMatch: object.etag, Range: 'bytes=' + start + '-' + end,
+    }), { abortSignal: signal }));
+    if (result.$metadata.httpStatusCode !== 206 || result.ETag !== object.etag ||
+        result.ContentRange !== 'bytes ' + start + '-' + end + '/' + object.size ||
+        result.ContentLength !== length) {
+      result.Body?.destroy?.();
+      throw new GuardrailError('archive_range_mismatch');
+    }
+    const data = Buffer.alloc(length);
+    let offset = 0;
+    for await (const chunk of result.Body) {
+      if (offset + chunk.length > length) throw new GuardrailError('archive_range_mismatch');
+      offset += chunk.copy(data, offset);
+    }
+    if (offset !== length) throw new GuardrailError('incomplete_download');
+    return data;
+  }
+
   /** Streams an object through SHA-256. Only the digest leaves this method. */
   async sha256(object, signal, onBytes) {
     // Reserve the full size up front, so a failed download still uses up budget.

@@ -11,7 +11,7 @@ system-generated files.
 
 The current release investigates a source bucket. It cannot yet migrate
 files or verify a destination. Use the CLI for reports or the web UI for
-resumable scans, duplicate checks and interactive questions. The CLI and
+resumable scans, ZIP inspection, duplicate checks and interactive questions. The CLI and
 web application keep separate inventories.
 
 **AI assessment and web conversation require a working provider API key,
@@ -53,11 +53,24 @@ Change them in your private `.env` before starting. The estimates use
 illustrative rates and cannot guarantee your bill.
 
 1. Select **Start scan**. The app lists source metadata without AI.
+   **Measured evidence** shows counts and stored GB across all saved pages.
+   File types are inferred from names. A ZIP counts as one object regardless
+   of how many files it contains. Existing scans get this breakdown on
+   restart without downloading any files.
 2. Select **Start assessment**. The model reviews inventory measurements
    and investigates the first batch. The baseline assessment cannot
    download object contents. Review measured evidence separately from
    AI interpretation.
-3. Ask follow-up questions or select **Check for duplicates**. This can
+3. If the scan found ZIP candidates, select **Inspect ZIP contents**.
+   Existing assessed scans can go straight to this step after restart.
+   Read **Inside ZIP archives** for image, video and other file counts,
+   declared sizes and coverage gaps. The app reads ZIP directories and
+   selectively opens nested ZIPs. AWS retrieval, transfer and request
+   charges can apply. No AI call is needed for inspection.
+   [Inspection limits](docs/CONFIGURATION.md#zip-inspection) apply.
+4. Ask follow-up questions or select **Compare whole objects**. If you
+   need to compare photos inside ZIPs, leave this step paused. It can only
+   compare complete S3 objects within each batch. This can
    download candidate files. Review the estimated AWS costs. Matches
    across batches remain unresolved. The app explains why planning is
    blocked when the available checks finish.
@@ -66,11 +79,11 @@ Follow progress just below the action buttons. Duplicate checks show elapsed
 time and estimate time remaining for the current batch from observed
 throughput. File sizes, skipped reads, approvals and network speed can
 change the estimate. Later batches have unknown download volumes.
-The app hashes file streams, including ZIPs, without extracting archives
+Whole-object comparison hashes file streams, including ZIPs, without extracting archives
 or saving file contents to disk.
 
-Pause a scan or duplicate check to resume it later. Closing the browser
-stops active work. Completed pages and active batch hashes survive restart.
+Pause a scan, ZIP inspection or duplicate check to resume it later. Closing the browser
+stops active work. Completed pages, ZIP reports and active batch hashes survive restart.
 Use **Rescan** after source changes. Switching chat batches resets chat.
 
 Starting a job clears the chat. Inventory metadata and progress are sensitive
@@ -85,7 +98,7 @@ prefix. Follow up with “How large is it?” Expand the tool evidence to check
 the answer and **Session usage and limits** to see usage in decimal GB
 and remaining constraints. Web sessions allow 1,000 GB of S3 downloads
 within 1,100 GB of total transfer. Charges can accrue before a prompt.
-When duplicate verification would exceed a
+When ZIP inspection or duplicate verification would exceed a
 download or transfer threshold, review the estimated cost and choose
 **Allow one read** or **Decline**. Check the [pricing assumptions](docs/CONFIGURATION.md#download-approval)
 before relying on the estimate.
@@ -97,7 +110,7 @@ Only matching SHA-256 sets establish verified duplicates. Read warnings
 before interpreting counts.
 
 **New conversation** clears chat and its session counters. It keeps saved
-inventory, batch verification checkpoints and cumulative spending estimates. Connecting
+inventory, ZIP reports, batch verification checkpoints and cumulative spending estimates. Connecting
 from another tab also replaces the conversation. Stop with Ctrl+C before
 changing scope in `.env` and restarting. The [live OpenAI check](specs/DELIVERY.md#live-openai-verification-on-2026-12-30)
 verified a tool-based question and follow-up using synthetic storage.

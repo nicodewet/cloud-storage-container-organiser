@@ -12,6 +12,10 @@ function tick() {
   const v = check.batch;
   let estimate = check.verify ? 'Estimating batch time…' : 'Time remaining unknown';
   if (!$('#approval').hidden) estimate = 'Waiting for your decision';
+  else if (check.archives && check.completed && check.remaining) {
+    const seconds = Math.ceil((now - check.started) / 1000 * check.remaining / check.completed);
+    estimate = 'About ' + duration(seconds) + ' left if ZIPs take similar time';
+  }
   else if (v) {
     const elapsed = (now - check.since) / 1000;
     if (v.read >= v.total) estimate = 'Finishing batch checks…';
@@ -59,6 +63,63 @@ function showSpend(spend) {
   $('#attempts').textContent = number(spend.attempts) + ' AWS attempts · ' + gb(spend.downloads) +
     ' downloaded or reserved · ' + number(spend.calls) + (spend.calls === 1 ? ' model request' : ' model requests');
 }
+function showInventory(m) {
+  const labels = { zip: 'ZIP archives', archive: 'Other archives', package: 'Packaged documents',
+    image: 'Images', video: 'Videos', audio: 'Audio', other: 'Other recognised files',
+    unknown: 'Unknown type', marker: 'Folder markers' };
+  const z = m.zip;
+  const candidates = m.types?.zip?.count ?? 0;
+  $('#archives').hidden = m.next !== 'archives';
+  $('#archives').dataset.done = z?.done ?? 0;
+  $('#archives').textContent = z || m.task === 'archives' ? 'Resume ZIP inspection' : 'Inspect ZIP contents';
+  $('#zipResults').hidden = !z || Boolean(m.stale);
+  if (z) {
+    $('#zipCounts').textContent = (m.recheck ? 'Saved results · awaiting source recheck · ' : '') + number(z.done) + ' of ' + number(candidates) + ' ZIP candidates checked · ' +
+      number(z.files) + ' files listed · ' + gb(z.bytes) + ' declared uncompressed';
+    $('#zipMedia').textContent = Object.entries(z.types).map(([type, count]) => labels[type] + ' ' + number(count))
+      .concat(number(z.folders) + ' directory entries', number(z.nested) + ' nested ZIP candidates').join(' · ');
+    $('#zipGaps').textContent = (z.incomplete ? 'Incomplete in ' + z.incomplete + ' ZIP candidates. ' +
+      Object.entries(z.issues).map(([reason, count]) => reason.replaceAll('_', ' ') + ' (' + count + ')').join(', ') + '. ' : '') +
+      'Names and sizes come from directories. File contents have not been compared.';
+  }
+  $('#breakdown').hidden = m.stale || !m.count;
+  $('#basis').textContent = (m.complete ? 'Saved listing' : 'Partial listing') +
+    (m.recheck ? ' · awaiting source recheck' : '') + ' · all saved pages';
+  $('#types').replaceChildren();
+  if (m.stale) {
+    $('#findings').textContent = 'Inventory out of date. Rescan before using these findings.';
+    return;
+  }
+  for (const [type, row] of Object.entries(m.types ?? {}).sort((a, b) => b[1].bytes - a[1].bytes)) {
+    const tr = $('#types').insertRow();
+    const name = document.createElement('th');
+    name.scope = 'row';
+    name.textContent = labels[type];
+    tr.append(name);
+    tr.insertCell().textContent = number(row.count);
+    tr.insertCell().textContent = gb(row.bytes);
+  }
+  const archiveBytes = (m.types?.zip?.bytes ?? 0) + (m.types?.archive?.bytes ?? 0);
+  const gap = number(m.archives) + ' possible archives (' + gb(archiveBytes) + '). ';
+  $('#findings').textContent = gap + number(m.empty) + ' empty files. ' +
+    (z ? number(m.archives - z.done) + ' archive candidates still unexamined.' : 'Archive contents remain unknown.');
+  if (m.next === 'archives') {
+    $('#why').textContent = (z?.done ?? 0) + ' of ' + number(candidates) + ' ZIP candidates checked. ' +
+      'Read directories and nested ZIPs to count files inside. S3 requests and downloads may cost money. No AI required.';
+    if (check?.archives) {
+      check.completed = (z?.done ?? 0) - check.initial;
+      check.remaining = candidates - (z?.done ?? 0);
+      $('#meter').max = candidates;
+      $('#meter').value = z?.done ?? 0;
+      $('#meter').setAttribute('aria-label', 'ZIP candidates checked');
+      $('#volumeRead').textContent = number(z?.files ?? 0) + ' files listed so far';
+    }
+  }
+  if (m.next === 'verify') {
+    $('#why').textContent = (z ? number(z.files) + ' files listed inside ZIPs. ' : m.archives ? gap : '') +
+      'This comparison downloads candidates and may cost money. It cannot find matching photos or videos inside archives. You can leave it paused.';
+  }
+}
 function showMission(m) {
   $('#mission').hidden = !m;
   if (!m) return;
@@ -69,10 +130,11 @@ function showMission(m) {
     const stages = {
       scan: ['1 · Discover', m.pages ? 'Resume your scan' : 'Start with a scan', 'List source metadata to measure the scope. No AI or file downloads are needed. AWS listing charges may apply.'],
       assess: ['2 · Assess', 'Review the scan with AI', 'Start assessment to examine the saved inventory for risks and gaps. Selected names and metadata go to the provider. No file contents are downloaded.'],
-      verify: ['3 · Investigate', 'Check suspected duplicates', 'Compare candidate contents locally. S3 downloads may cost money. You can also ask about the assessment below.'],
+      archives: ['3 · Investigate', 'Inspect ZIP contents', ''],
+      verify: ['3 · Investigate', 'Compare whole S3 objects only', ''],
       complete: ['Verified complete', 'No further action required', 'Integrity and accounting verified against the approved manifest ' + (m.reconciliation?.digest ?? '')],
       reconcile: ['Verify', 'Reconciliation required', 'Verify retained files and exclusions before completing the migration.'],
-      blocked: ['3 · Investigate', 'Planning is blocked', 'Archive coverage, global duplicate checks and file classification are not yet available. Review the evidence below. No migration has run.'],
+      blocked: ['3 · Investigate', 'Planning is blocked', 'Global duplicate checks and classification are pending. Review any incomplete archive coverage. Review the evidence below. No migration has run.'],
     };
     const [stage, title, reason] = stages[m.next] ?? stages.blocked;
     $('#stage').textContent = stage;
@@ -83,9 +145,10 @@ function showMission(m) {
     $('#ask').hidden = $('#reset').hidden = !m.assessment;
     $('#interpretation').hidden = !m.assessment;
     $('#assessment').textContent = m.assessment ?? '';
-    $('#findings').textContent = number(m.archives) + ' possible archives · ' + number(m.empty) + ' empty files. Archive contents remain unknown.';
+
     if (!$('.actions').closest('#guide')) $('#guide').append($('.actions'), $('#verification'));
   }
+  showInventory(m);
   $('#inventory').textContent = (m.complete ? 'Listed ' : 'Saved so far · ') + number(m.count) +
     ' objects · ' + gb(m.bytes) + ' · ' + number(m.pages) + ' pages';
   $('#snapshot').textContent = m.pages ? 'Scan started ' + new Date(m.started).toLocaleString() +
@@ -102,7 +165,7 @@ function showMission(m) {
   $('#rescan').hidden = !m.pages;
   $('#rescan').classList.toggle('required', Boolean(m.stale));
   $('#verify').hidden = m.destination ? m.next !== 'verify' : !m.complete || m.offset === m.pages;
-  $('#verify').textContent = m.offset || m.nextGroup || m.task === 'verify' ? 'Resume duplicate checks' : 'Check for duplicates';
+  $('#verify').textContent = m.offset || m.nextGroup || m.task === 'verify' ? 'Resume whole-object comparison' : 'Compare whole objects';
 }
 
 function showUsage(u = {}) {
@@ -153,7 +216,7 @@ function describeApproval(q) {
     $('#rates').textContent = model ? 'USD per million tokens — input $' + q.inputRate + ', output $' + q.outputRate : 'US$' + q.listRate + ' per 1,000 LIST requests.';
   } else {
     $('#quote').textContent = 'Estimated AWS cost for one read in ' + q.region + ' — ' + cost;
-    $('#volume').textContent = 'Duplicate verification needs ' + gb(q.size) +
+    $('#volume').textContent = 'This read needs ' + gb(q.size) +
     '. Projected downloads ' + gb(q.projected) + ' (current threshold ' + gb(q.downloadLimit) +
     ').' + (q.increase ? ' Total transfer threshold rises from ' + gb(q.transferLimit) + ' to ' + gb(q.transferLimit + q.increase) + '.' : '');
     $('#rates').textContent = 'Assumed USD rates per GB — $' + q.rates.egress + ' internet transfer and $' +
@@ -326,7 +389,7 @@ for (const action of ['pause', 'cancel']) {
     } catch { status('Operation already stopped or disconnected.'); }
   };
 }
-for (const action of ['scan', 'assess', 'verify', 'rescan']) {
+for (const action of ['scan', 'assess', 'archives', 'verify', 'rescan']) {
   $('#' + action).onclick = () => {
     if (action === 'rescan' && !confirm('Replace saved inventory and verification progress? Spending totals will be retained.')) return;
     run(action);
@@ -341,11 +404,12 @@ async function run(action, question) {
   busy(true);
   $('#controls').hidden = false;
   if (action !== 'ask') {
-    check = { verify: action === 'verify', started: performance.now(), timer: setInterval(tick, 1000) };
+    check = { initial: Number($('#archives').dataset.done), archives: action === 'archives', verify: action === 'verify', started: performance.now(), timer: setInterval(tick, 1000) };
     $('#verification').hidden = false;
     $('#activity').textContent = check.verify ? 'Preparing duplicate checks…' : 'Starting…';
     $('#volumeRead').textContent = '';
     $('#meter').removeAttribute('value');
+    $('#meter').setAttribute('aria-label', check.archives ? 'ZIP candidates checked' : 'Job progress');
     tick();
     $('#verification').scrollIntoView({ block: 'nearest' });
   }

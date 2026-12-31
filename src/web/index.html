@@ -36,12 +36,27 @@
 <strong id="inventory"></strong>
 <p id="snapshot"></p>
 <p id="findings"></p>
+<div id="breakdown" hidden>
+<table>
+<caption id="basis"></caption>
+<thead><tr><th scope="col">Name suggests</th><th scope="col">Objects</th><th scope="col">Stored size</th></tr></thead>
+<tbody id="types"></tbody>
+</table>
+<p>Names can be misleading. Sizes include compressed archives. This table counts whole S3 objects only.</p>
+</div>
+<div id="zipResults" hidden>
+<h2>Inside ZIP archives</h2>
+<strong id="zipCounts"></strong>
+<p id="zipMedia"></p>
+<p id="zipGaps"></p>
+</div>
 <div id="interpretation" hidden><h2>AI assessment</h2><p id="assessment"></p></div>
 <p id="checks"></p>
 <div class="actions">
 <button id="scan">Start scan</button>
 <button id="assess" hidden>Start assessment</button>
-<button id="verify">Check for duplicates</button>
+<button id="archives" hidden>Inspect ZIP contents</button>
+<button id="verify">Compare whole objects</button>
 <button id="rescan">Rescan</button>
 </div>
 <div id="verification" hidden>

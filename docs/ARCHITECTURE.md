@@ -71,6 +71,44 @@ accidental corruption of page and progress files. File permissions protect
 local data. These checks are not protection against a malicious local owner.
 No transcript, credentials or pending approval is restored.
 
+[Logical inventory](../src/inventory.mjs) uses these pages as the durable
+source of root records. Reopening a mission recomputes type totals during
+the existing page integrity check. Older scans need no conversion. The
+browser receives aggregate counts and compressed or standalone stored
+sizes. A missing suffix or an unrecognised extension stays unknown.
+Name hints cannot establish an archive format or rule out hidden archives.
+
+The backend reads one logical page by index after source validation.
+Each root retains the exact key and empty archive ancestry. Its identifier
+covers the source bucket, owner, region, key, size, ETag, modification
+timestamp and storage class. This binds observed listing metadata only.
+ListObjectsV2 does not supply a version ID or prove file integrity.
+A changed listing blocks reuse. Rescan resets evidence and keeps cumulative
+request and cost counters.
+
+### ZIP inspection
+
+The authenticated inspection job accepts only the session revision.
+It takes ZIP candidates from validated inventory pages in listing order.
+The [reader](../src/zip.mjs) uses bounded random access to the ZIP or
+ZIP64 central directory. The S3 adapter checks conditional range responses
+against the requested offsets, length, ETag and listed size. Small reads
+reuse the buffered tail. Selected nested archives are decoded in memory
+after checking paths, entry type, method and resource limits. Local
+headers, actual expanded sizes and CRCs are checked for selected entries.
+Ordinary file payloads remain unverified. Package markers, unsupported
+entries and malformed directories produce explicit gaps.
+
+A private report per outer archive records the root identifier and ordered
+entries. Parent indices preserve nested ancestry and distinguish repeated
+names. Entry metadata stays local. The UI and subsequent chat receive
+aggregate counts and coverage gaps. A root advances only after its report
+is written within the inventory quota. Restart checks report checksums,
+root identities and rebuilt totals. Resume skips completed roots.
+The coverage table for S3 objects stays separate from entry counts.
+
+### Analysis batches
+
 The scan streams S3 pages to disk. Analysis reuses the existing deterministic
 tools on bounded consecutive batches. Chat can select a later batch with
 a fresh context. Bulk verification records completed file hashes against
