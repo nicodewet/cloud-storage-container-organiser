@@ -10,7 +10,7 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 const invalid = () => { throw new GuardrailError('invalid_checkpoint'); };
 const integer = n => Number.isSafeInteger(n) && n >= 0;
 
-export function openMission(root, scope, limits) {
+export function openMission(root, scope, limits, audit = () => {}) {
   const id = digest([scope.bucket, scope.prefix, scope.region, scope.roleArn, scope.owner, scope.destination, scope.destinationRegion, scope.destinationOwner]);
   const dir = join(root, id);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -112,6 +112,10 @@ export function openMission(root, scope, limits) {
   function summary() {
     if (failed) return undefined;
     const { token, fingerprint, assessment, formatVersions, classificationSlot, ...safe } = state;
+    if (state.approval?.status === 'approved') {
+      if (recheck) safe.approval = { ...state.approval, status: 'requires_recheck' };
+      else { currentApproval(); safe.approval = state.approval; }
+    }
     if (state.stale) {
       delete safe.zip;
       delete safe.formats;
@@ -123,7 +127,7 @@ export function openMission(root, scope, limits) {
       const { examples, treeExamples } = read('matches');
       safe.matches = { examples, treeExamples };
     }
-    return { ...safe, recheck, destination: scope.destination, ...workflowSummary(state),
+    return { ...safe, recheck, destination: scope.destination, ...workflowSummary({ ...state, approval:safe.approval }),
       assessment: assessment?.text };
   }
   function append(objects, token, complete) {
@@ -219,6 +223,7 @@ export function openMission(root, scope, limits) {
     const record = read('planning');
     if (digest(record.plan) !== digest(state.planning)) invalid();
     if (record.basis !== digest([state.fingerprint, state.global, state.classification, state.formats, state.zip])) {
+      invalidateApproval('plan_evidence_changed');
       state.disk -= Buffer.byteLength(JSON.stringify(record)) + 256;
       delete state.planning;
       save();
@@ -231,6 +236,8 @@ export function openMission(root, scope, limits) {
     if (failed || state.stale || !state.complete) invalid();
     const basis = digest([state.fingerprint, state.global, state.classification, state.formats, state.zip]);
     const record = { basis, plan };
+    if (state.approval?.status === 'approved' && state.approval.planDigest !== digest(plan))
+      invalidateApproval('plan_changed');
     if (state.planning) state.disk -= Buffer.byteLength(JSON.stringify(read('planning'))) + 256;
     storeEvidence('planning', record);
     state.planning = plan;
@@ -246,12 +253,76 @@ export function openMission(root, scope, limits) {
   function saveManifest(manifest, planDigest) {
     if (failed || state.stale || !state.complete || !manifest || typeof manifest.digest !== 'string') invalid();
     if (state.manifest?.digest === manifest.digest && state.manifest.planDigest === planDigest) return state.manifest;
+    invalidateApproval('manifest_changed');
     const version = (state.manifest?.version ?? 0) + 1;
     const data = { ...manifest, version };
     storeEvidence('manifest-' + version, data);
-    state.manifest = { digest:manifest.digest,version,planDigest,unresolved:manifest.totals?.unresolved ?? 0 };
+    state.manifest = { digest:manifest.digest,version,planDigest,unresolved:manifest.totals?.unresolved ?? 0,
+      blockers:manifest.blockers ?? [] };
     save();
     return state.manifest;
+  }
+  const approvalScope = () => ({ source:{bucket:scope.bucket,prefix:scope.prefix,owner:scope.owner,region:scope.region},
+    destination:{bucket:scope.destination,owner:scope.destinationOwner,region:scope.destinationRegion} });
+  const scopeMatches = value => value?.source?.bucket===scope.bucket && value.source.prefix===scope.prefix &&
+    value.source.owner===scope.owner && value.source.region===scope.region && value.destination?.bucket===scope.destination &&
+    value.destination.owner===scope.destinationOwner && value.destination.region===scope.destinationRegion;
+  function invalidateApproval(reason) {
+    if (state.approval?.status !== 'approved') return null;
+    state.approval = { ...state.approval, status:'invalidated', reason, invalidatedAt:Date.now() };
+    save();
+    audit('migration_approval_invalidated',{id:state.approval.id,digest:state.approval.manifestDigest,reason});
+    return state.approval;
+  }
+  function currentApproval() {
+    const meta=state.approval;
+    if (meta?.status !== 'approved' || recheck) return null;
+    if (typeof meta.id!=='string' || !/^[a-f0-9-]{36}$/.test(meta.id)) invalid();
+    let record,plan,planDigest,manifest;
+    try {
+      record=read('approval-' + meta.id);
+      plan=planningRecord();
+      planDigest=plan && digest(plan);
+      manifest=planDigest && currentManifest(planDigest);
+    } catch (error) {
+      if (error?.code==='checkpoint_write_failed') throw error;
+      invalidateApproval('approval_evidence_corrupt');
+      return null;
+    }
+    if (!plan?.ready || plan.blockers.length || plan.conflicts.length || !manifest || manifest.digest!==meta.manifestDigest ||
+        planDigest!==meta.planDigest || !scopeMatches(record.scope) || record.id!==meta.id ||
+        record.status!=='approved' || record.manifestDigest!==manifest.digest || record.planDigest!==planDigest ||
+        record.manifestVersion!==manifest.version || record.manifestVersion!==meta.manifestVersion ||
+        record.schemaVersion!==manifest.schemaVersion || record.schemaVersion!==meta.schemaVersion ||
+        record.approvedAt!==meta.approvedAt ||
+        manifest.totals.unresolved || manifest.blockers?.length) {
+      invalidateApproval('approval_binding_changed');
+      return null;
+    }
+    return record;
+  }
+  function saveApproval(manifestDigest) {
+    if (failed || recheck || state.stale || !state.complete) throw new GuardrailError('approval_prerequisite_unmet');
+    const plan=planningRecord();
+    const planDigest=plan && digest(plan);
+    const manifest=planDigest && currentManifest(planDigest);
+    if (!plan?.ready || plan.blockers.length || plan.conflicts.length || !manifest || manifest.digest!==manifestDigest ||
+        manifest.totals.unresolved || manifest.blockers?.length || !scopeMatches(manifest.scope))
+      throw new GuardrailError('approval_prerequisite_unmet');
+    const existing=currentApproval();
+    if (existing?.manifestDigest===manifest.digest && existing.planDigest===planDigest) return existing;
+    const record={id:randomUUID(),status:'approved',manifestDigest:manifest.digest,manifestVersion:manifest.version,
+      schemaVersion:manifest.schemaVersion,planDigest,scope:approvalScope(),approvedAt:new Date().toISOString()};
+    storeEvidence('approval-' + record.id,record);
+    state.approval={status:'approved',id:record.id,manifestDigest:record.manifestDigest,manifestVersion:record.manifestVersion,
+      schemaVersion:record.schemaVersion,planDigest:record.planDigest,approvedAt:record.approvedAt};
+    save();
+    try { audit('migration_approval_granted',{id:record.id,digest:record.manifestDigest,version:record.manifestVersion}); }
+    catch {
+      try { invalidateApproval('approval_audit_failed'); } catch {}
+      throw new GuardrailError('approval_audit_failed');
+    }
+    return record;
   }
   function finishClassification(report) {
     const previous = state.classificationSlot;
@@ -336,6 +407,7 @@ export function openMission(root, scope, limits) {
   }
   function reset() {
     recheck = false;
+    invalidateApproval('mission_reset');
     const previous = state;
     totals = inventoryTotals();
     state = { ...blank(), spend: state.spend };
@@ -403,10 +475,13 @@ export function openMission(root, scope, limits) {
     state.nextGroup = index + 1;
     save();
   }
-  return { classificationRows, globalReport, planningRecord, savePlanning, currentManifest, saveManifest, finishClassification, reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
+  return { classificationRows, globalReport, planningRecord, savePlanning, currentManifest, saveManifest, currentApproval, saveApproval,
+    declineApproval() { return invalidateApproval('user_declined'); },
+    finishClassification, reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
     get recheck() { return recheck; },
-    checked() { recheck = false; },
+    checked() { recheck = false; currentApproval(); },
     invalidate() {
+      invalidateApproval('source_changed');
       state.stale = true;
       state.complete = false;
       delete state.assessment;

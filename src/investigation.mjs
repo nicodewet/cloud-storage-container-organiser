@@ -316,6 +316,7 @@ export function investigation({ scope, provider, model, key, source, limits, rat
         if (mission.state.stale) throw new GuardrailError('source_changed_rescan_required');
         await validateSavedPages();
       }
+      if (action === 'recheck') return;
       if (mission && action !== 'ask' && !assessing) {
         if (action === 'classify') {
           stage = 'classification_interrupted';

@@ -95,7 +95,7 @@ export async function startWeb(options) {
       console.log('Checking read access to both buckets. AWS request charges may apply.');
       await checkBuckets({ ...options, limits });
     }
-    mission = options.missionRoot && openMission(options.missionRoot, scope, limits);
+    mission = options.missionRoot && openMission(options.missionRoot, scope, limits, audit);
     audit('mission_evaluated', { step: step() });
     warning = options.checkOnStart ? await readiness() : null;
     if (warning && step() === 'assess') throw new Error('assessment_requires_model');
@@ -196,6 +196,33 @@ export async function startWeb(options) {
           return res.end(JSON.stringify({digest:stored.digest, manifest:JSON.parse(stored.canonical)}));
         } catch { return deny(409); }
       }
+      if (req.url === '/approve' || req.url === '/decline') {
+        if (!chat || input.revision !== revision || !mission || mission.recheck ||
+            Object.keys(input).length !== 2 || typeof input.digest !== 'string' || !/^[a-f0-9]{64}$/.test(input.digest)) return deny(409);
+        const plan=mission.planningRecord?.();
+        const planDigest=plan && createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+        const meta=mission.state.manifest;
+        if (!plan || !meta || meta.digest!==input.digest || meta.planDigest!==planDigest) return deny(409);
+        try {
+          const manifest=mission.currentManifest(planDigest);
+          if (!manifest || manifest.digest!==input.digest) return deny(409);
+          if (req.url === '/decline') {
+            audit('migration_approval_declined',{digest:manifest.digest,version:manifest.version});
+            mission.declineApproval();
+            return res.end(JSON.stringify({declined:true,mission:mission.summary()}));
+          }
+          if (!plan.ready || plan.blockers.length || plan.conflicts.length || manifest.totals.unresolved || manifest.blockers?.length)
+            return res.writeHead(409,{'content-type':'application/json'}).end(JSON.stringify({blockers:manifest.blockers ?? ['approval_prerequisite_unmet']}));
+          const existing=mission.currentApproval();
+          if (existing) return res.end(JSON.stringify({approval:existing,mission:mission.summary()}));
+          const approval=mission.saveApproval(manifest.digest);
+          return res.end(JSON.stringify({approval,mission:mission.summary()}));
+        } catch (error) {
+          const reason=typeof error?.code==='string' && /^[a-z_]{1,80}$/.test(error.code) ? error.code : 'approval_validation_failed';
+          audit('migration_approval_blocked',{reason});
+          return res.writeHead(409,{'content-type':'application/json'}).end(JSON.stringify({blockers:[reason]}));
+        }
+      }
       if (req.url === '/retry' && chat && warning && !retried && revision && input.revision === revision && Object.keys(input).length === 1) {
         retried = true;
         active = readiness();
@@ -228,7 +255,8 @@ export async function startWeb(options) {
         return res.writeHead(204).end();
       }
       const { question } = input;
-      const work = mission && ['/scan', '/archives', '/formats', '/verify', '/rescan', '/assess', '/classify'].includes(req.url);
+      const work = mission && ['/scan', '/archives', '/formats', '/verify', '/rescan', '/assess', '/classify', '/recheck'].includes(req.url);
+      if (req.url === '/recheck' && !mission?.recheck) return deny(409);
       if (req.url === '/classify') {
         if (!scope.destination || !mission?.state.global || mission.state.stale || !['classify','blocked'].includes(step())) return deny(409);
         if (input.rules !== undefined && !validRules(input.rules)) return deny(400);

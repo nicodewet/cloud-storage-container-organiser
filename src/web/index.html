@@ -71,6 +71,15 @@
 <ol id="planningItems"></ol><button id="savePlan" type="button" hidden>Save planning changes</button>
 <button id="createManifest" type="button" hidden>Create deterministic manifest</button>
 <p id="manifestStatus" role="status"></p><ol id="manifestItems"></ol><button id="manifestMore" type="button" hidden>More manifest entries</button>
+<section id="migrationApproval" hidden aria-labelledby="migrationApprovalTitle">
+<h3 id="migrationApprovalTitle">Approve this migration plan?</h3>
+<p id="approvalBinding"></p>
+<p>Approval applies only to this manifest and scope. It does not start migration.</p>
+<button id="approveManifest" type="button">Approve this exact manifest</button>
+<button id="declineManifest" type="button">Do not approve</button>
+<p id="approvalStatus" role="status"></p>
+</section>
+<button id="recheck" type="button" hidden>Recheck saved source before approval</button>
 </section>
 <strong id="inventory"></strong>
 <p id="snapshot"></p>

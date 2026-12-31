@@ -1,7 +1,7 @@
 const $ = selector => document.querySelector(selector);
 let code, revision, provider, stopped = false;
 let explorePage = 0;
-let manifestPageNumber = 0, currentManifestDigest;
+let manifestPageNumber = 0, currentManifestDigest, currentApprovalStatus = null, restoringManifest = false;
 const status = message => $('#status').textContent = message;
 let check;
 function duration(seconds) {
@@ -142,19 +142,60 @@ $('#createManifest').addEventListener('click', async () => {
   try {
     const response = await request('/manifest',{revision});
     if (!response.ok) throw new Error();
-    const result=await response.json();
-    currentManifestDigest=result.digest; manifestPageNumber=0;
-    $('#manifestStatus').textContent=`Manifest v${result.version} · ${result.total} occurrences · SHA-256 ${result.digest} · ${gb(result.totals.destinationExpandedBytes)} expanded destination estimate · ${result.readyForApproval ? 'ready for approval' : result.totals.unresolved+' unresolved, '+result.blockers.length+' blockers, approval blocked'} · cost estimate unavailable`;
-    $('#manifestItems').replaceChildren();
-    for(const item of result.items){const li=document.createElement('li');li.textContent=`${item.originalPath} → ${item.destinationKey ?? item.operation} · ${item.operation}`;$('#manifestItems').append(li);}
-    $('#manifestMore').hidden=!result.more;
+    renderManifest(await response.json());
   } catch { $('#manifestStatus').textContent='Manifest generation is blocked by an incomplete or changed plan.'; }
 });
+function renderManifest(result) {
+  currentManifestDigest=result.digest; manifestPageNumber=0;
+  const source=result.scope?.source, destination=result.scope?.destination;
+  $('#manifestStatus').textContent=`Manifest v${result.version} · schema ${result.schemaVersion} · ${result.total} occurrences · SHA-256 ${result.digest} · ${gb(result.totals.destinationExpandedBytes)} expanded destination estimate · ${result.readyForApproval ? 'ready for explicit approval' : result.totals.unresolved+' unresolved, '+result.blockers.length+' blockers, approval blocked'} · cost estimate unavailable`;
+  $('#manifestItems').replaceChildren();
+  appendManifestItems(result.items);
+  $('#manifestMore').hidden=!result.more;
+  $('#migrationApproval').hidden=!result.readyForApproval || currentApprovalStatus==='approved' || currentApprovalStatus==='declined';
+  $('#approvalBinding').textContent=source&&destination ? `Approve SHA-256 ${result.digest} · s3://${source.bucket}/${source.prefix} (${source.owner}, ${source.region}) → s3://${destination.bucket} (${destination.owner}, ${destination.region})` : '';
+  $('#approvalStatus').textContent=currentApprovalStatus==='approved' ? `Approved · ${result.digest}` : '';
+}
+function appendManifestItems(items) {
+  for(const item of items) {
+    const li=document.createElement('li');
+    li.textContent=`${item.originalPath} → ${item.destinationKey ?? item.operation} · ${item.operation} · source ${item.source?.key ?? item.sourceObjectId} · ${item.rationale ?? item.disposition ?? ''} · evidence ${JSON.stringify(item.evidence ?? [])}${item.unresolvedReason ? ' · unresolved: '+item.unresolvedReason : ''}`;
+    $('#manifestItems').append(li);
+  }
+}
+async function restoreManifest(m, force=false) {
+  if(restoringManifest || m.recheck || !m.manifest?.digest || (!force && currentManifestDigest===m.manifest.digest)) return;
+  restoringManifest=true;
+  try { renderManifest(await (await request('/manifest',{revision})).json()); }
+  catch { $('#manifestStatus').textContent='Saved manifest review is unavailable until source and planning evidence are current.'; }
+  finally { restoringManifest=false; }
+}
 $('#manifestMore').addEventListener('click',async()=>{
   try {const result=await (await request('/manifest-page',{revision,digest:currentManifestDigest,page:++manifestPageNumber})).json();
-    for(const item of result.items){const li=document.createElement('li');li.textContent=`${item.originalPath} → ${item.destinationKey ?? item.operation} · ${item.operation}`;$('#manifestItems').append(li);}
+    appendManifestItems(result.items);
     $('#manifestMore').hidden=!result.more;
   } catch {$('#manifestStatus').textContent='Manifest changed or review evidence is unavailable. Regenerate the manifest.';$('#manifestMore').hidden=true;}
+});
+$('#approveManifest').addEventListener('click',async()=>{
+  $('#approveManifest').disabled=true;
+  try {
+    const result=await (await request('/approve',{revision,digest:currentManifestDigest})).json();
+    currentApprovalStatus='approved';
+    $('#migrationApproval').hidden=true;
+    $('#manifestStatus').textContent=`Manifest approved · record ${result.approval.id} · SHA-256 ${result.approval.manifestDigest}`;
+    if(result.mission) showMission(result.mission);
+  } catch { $('#approvalStatus').textContent='Approval was rejected because the manifest, plan, scope or source evidence changed. Review the current mission.'; }
+  finally { $('#approveManifest').disabled=false; }
+});
+$('#declineManifest').addEventListener('click',async()=>{
+  $('#declineManifest').disabled=true;
+  try {
+    await request('/decline',{revision,digest:currentManifestDigest});
+    currentApprovalStatus='declined';
+    $('#migrationApproval').hidden=true;
+    $('#approvalStatus').textContent='No approval recorded. The manifest remains unapproved.';
+  } catch { $('#approvalStatus').textContent='Could not record the decision. Refresh the current manifest and try again.'; }
+  finally { $('#declineManifest').disabled=false; }
 });
 $('#savePlan').addEventListener('click', async () => {
   const updates = Array.from(document.querySelectorAll('.planPath')).map(path => ({id:path.dataset.id,destinationPath:path.value,
@@ -290,6 +331,7 @@ function showInventory(m) {
 function showMission(m) {
   $('#mission').hidden = !m;
   if (!m) return;
+  currentApprovalStatus=m.approval?.status ?? null;
   showSpend(m.spend);
   if (m.destination) {
     $('#guide').hidden = false;
@@ -304,12 +346,15 @@ function showMission(m) {
       verify: ['4 · Compare', 'Find duplicates across all files', ''],
       complete: ['Verified complete', 'No further action required', 'Integrity and accounting verified against the approved manifest ' + (m.reconciliation?.digest ?? '')],
       manifest: ['6 · Manifest', 'Review the deterministic manifest', 'The plan is complete. Generate and review its immutable, read-only manifest, including unresolved items, before the separate approval step.'],
-      approval: ['7 · Approval', 'Manifest ready for approval', 'The manifest is saved and bound to this scope. The explicit approval step is not implemented yet. No migration has run.'],
+      approval: ['7 · Approval', 'Review and approve the manifest', 'Review the exact manifest, digest and source and destination scope. Approval records permission for SPEC-011 only. No migration will run here.'],
+      approved: ['7 · Approved', 'Manifest approved for SPEC-011', 'This exact manifest and scope were approved. Execution is not implemented here, and no migration has run.'],
+      approval_recheck: ['6 · Validate source', 'Recheck the saved source before approval', 'Approval is unavailable until saved source evidence has been checked again. AWS listing charges may apply.'],
       manifest_blocked: ['6 · Manifest review', 'Resolve manifest blockers', 'The manifest is saved for review. Unresolved occurrences block approval. Resolve them in the plan and generate a new manifest.'],
       reconcile: ['Verify', 'Reconciliation required', 'Verify retained files and exclusions before completing the migration.'],
       blocked: ['5 · Review', 'Planning is blocked', 'Review the findings below. Planning is not yet available. No files have been excluded or moved.'],
     };
-    const [stage, title, reason] = stages[m.next] ?? stages.blocked;
+    const pendingRecheck=m.recheck && !m.stale;
+    const [stage, title, reason] = pendingRecheck ? stages.approval_recheck : stages[m.next] ?? stages.blocked;
     showClassification(m);
     $('#stage').textContent = stage;
     $('#nextAction').textContent = title;
@@ -319,6 +364,9 @@ function showMission(m) {
     $('#ask').hidden = $('#reset').hidden = !m.assessment;
     $('#interpretation').hidden = !m.assessment;
     $('#assessment').textContent = m.assessment ?? '';
+    $('#recheck').hidden=!pendingRecheck;
+    if(m.manifest?.digest && !pendingRecheck && !m.stale) restoreManifest(m,m.next==='manifest');
+    else $('#migrationApproval').hidden=true;
 
     if (!$('.actions').closest('#guide')) $('#guide').append($('.actions'), $('#verification'), $('#comparisonCounts'), $('#archiveGap'), $('#jobNotice'));
   }
@@ -584,7 +632,7 @@ for (const action of ['pause', 'cancel']) {
     } catch { status('Operation already stopped or disconnected.'); }
   };
 }
-for (const action of ['scan', 'assess', 'archives', 'formats', 'verify', 'classify', 'rescan']) {
+for (const action of ['scan', 'assess', 'archives', 'formats', 'verify', 'classify', 'rescan', 'recheck']) {
   $('#' + action).onclick = () => {
     if (action === 'rescan' && !confirm('Replace saved inventory and verification progress? Spending totals will be retained.')) return;
     run(action);

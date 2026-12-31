@@ -88,6 +88,14 @@ test('a complete manifestable plan advances despite unresolved classification an
   assert.equal(nextAction(state), 'manifest_blocked');
 });
 
+test('current explicit approval advances only the bound eligible manifest', () => {
+  const state={complete:true,assessment:{},offset:1,pages:1,planning:{manifestEligible:true},
+    manifest:{unresolved:0,blockers:[]},approval:{status:'approved'}};
+  assert.equal(nextAction(state),'approved');
+  state.manifest.blockers=['destination_key_conflicts'];
+  assert.equal(nextAction(state),'manifest_blocked');
+});
+
 test('changed source after restart invalidates assessment before reuse', async t => {
   const opt = settings(t);
   const f = await fixture(t, { ...opt, calls: [overview, null] });

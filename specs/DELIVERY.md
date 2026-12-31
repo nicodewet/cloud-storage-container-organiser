@@ -82,10 +82,10 @@ Backend coverage verifies deterministic digest reuse and canonical export,
 version changes, stale review rejection, source rechecks, exclusion evidence,
 ZIP structure accounting, bounded pages, private-artifact corruption
 rejection, and a 3 MiB artifact size limit. The full backend suite passes
-122 tests. Both Firefox 162 workflows pass with `puppeteer-core` 24.31.0.
-They exercise the explorer and generate and review a manifest containing an
-unresolved item, with no additional storage request for manifest generation.
-No live cloud writes or provider calls were used for these checks.
+127 tests. Firefox 162 workflow checks pass with `puppeteer-core` 24.31.0.
+They exercise the explorer, unresolved-manifest review, and multi-page
+manifest approval with no extra storage or model calls for approval. No live
+cloud writes or provider calls were used for these checks.
 
 The manifest includes unresolved occurrences and exposes blockers in both
 the API and browser review. Approval remains blocked until a revised plan
@@ -94,7 +94,7 @@ bounded review pages, persisted checksum validation, source and scope
 rechecks, archive structure accounting, and unavailable cost-estimate
 labeling are covered by synthetic tests. Cost estimates remain unavailable
 because migration pricing assumptions are not configured. SPEC-009 is
-implemented. No approval or destination operation is implemented.
+implemented. No destination operation is implemented.
 
 ## [SPEC-004](004-archive-formats/spec.md) and [SPEC-005](005-global-duplicates/spec.md)
 
@@ -386,7 +386,7 @@ scripted local model. See [reproduction instructions](../docs/DEVELOPMENT.md#loc
 
 ## Approved roadmap
 
-Identifiers are stable. SPEC-001 through SPEC-009 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
+Identifiers are stable. SPEC-001 through SPEC-010 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
 
 | ID | Outcome | Depends on |
 | --- | --- | --- |
@@ -400,10 +400,27 @@ Identifiers are stable. SPEC-001 through SPEC-009 and SPEC-013 have feature spec
 | SPEC-007 | Search, filter and explore logical folders, archives, findings and unresolved evidence interactively | SPEC-001, SPEC-003, SPEC-005, SPEC-006 |
 | [SPEC-008](008-reorganisation-planning/spec.md) | Iteratively plan preservation, exclusions and collision-free organisation with the user. Estimate costs and compressed source versus expanded destination sizes | SPEC-007 |
 | [SPEC-009](009-deterministic-migration-manifest/spec.md) | Human- and machine-readable deterministic manifest accounting for every object, archive hierarchy, entry, mapping, exclusion and unresolved decision | SPEC-008 |
-| SPEC-010 | Human review and explicit approval bound to immutable manifest digest, source scope and destination. Block conflicts and unresolved decisions, invalidate changed approvals | SPEC-009 |
+| [SPEC-010](010-human-review-and-approval/spec.md) | Human review and explicit approval bound to immutable manifest digest, source scope and destination. Block conflicts and unresolved decisions, invalidate changed approvals | SPEC-009 |
 | SPEC-011 | Separately permissioned, deterministic execution into a distinct, pre-provisioned bucket. Recheck approval and source identity, copy or recursively extract approved files, preserve metadata where practical and prevent overwrites. Support progress, cancellation and idempotent recovery | SPEC-010, SPEC-003 and applicable format readers |
 | SPEC-012 | Verify integrity and reconcile every operation and exclusion against the manifest. Confirm verified retained equivalents, no archive containers and actual storage change. Report failures and block completion on unresolved archives or unmet checks | SPEC-009, SPEC-011 |
 
 Each subsequent feature must expose its prerequisites, evidence, blockers and next action to SPEC-013. SPEC-012 must verify the full workflow including restart after completion.
+
+## [SPEC-010](010-human-review-and-approval/spec.md) · Human review and explicit approval
+
+The authenticated browser and backend support explicit approval of the
+current, conflict-free, resolved manifest. The durable checksummed approval
+record binds its manifest digest, schema version, plan digest and complete
+source and destination scope. Plan changes, manifest changes and source
+rechecks invalidate approval with an audit event. Restart preserves a valid
+approval only after source recheck. Declining records no approval. Approval
+does not execute migration or provision destination resources.
+
+The full backend suite passes 127 tests. Firefox tests cover multi-page
+manifest review, explicit approval, unresolved-item blocking and absence of
+extra S3 or model calls during approval. Backend tests cover forged and stale
+requests, duplicate submissions, concurrent decisions, plan invalidation,
+scope isolation, restart recheck and corrupt approval records. No live cloud
+writes were used. SPEC-011 execution remains unimplemented.
 
 Format extensions feed the same inventory and downstream checks. Unsupported archives remain explicit blockers to completion. Never copy them intact. Migration remains incomplete until SPEC-012 verifies the result.

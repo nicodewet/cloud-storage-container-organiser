@@ -127,5 +127,6 @@ export function manifestPage(manifest, page) {
     more:start+pageSize<manifest.occurrences.length,totals:manifest.totals,estimates:manifest.estimates,
     readyForApproval:manifest.totals.unresolved===0 && !(manifest.blockers?.length),
     blockers:[...(manifest.blockers??[]),...(manifest.totals.unresolved?['unresolved_occurrences_remain']:[])],
-    roots:page===0?manifest.roots:undefined,items:manifest.occurrences.slice(start,start+pageSize) };
+    scope:page===0?manifest.scope:undefined,roots:page===0?manifest.roots:undefined,
+    items:manifest.occurrences.slice(start,start+pageSize) };
 }

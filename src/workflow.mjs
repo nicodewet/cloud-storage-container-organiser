@@ -1,5 +1,7 @@
 // Downstream records must come from trusted deterministic services. No browser
-// route or model supplies these records. SPEC-009 through 012 are not live yet.
+// route or model supplies these records. SPEC-011 and SPEC-012 are not live yet.
+import { createHash } from 'node:crypto';
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export function nextAction(state, downstream) {
   if (!state.complete) return 'scan';
   if (!state.assessment) return 'assess';
@@ -8,9 +10,13 @@ export function nextAction(state, downstream) {
   if ((state.formats?.done ?? 0) < extra) return 'formats';
   if (!state.global && (state.count !== undefined || state.offset < state.pages)) return 'verify';
   if (state.global && !state.classification) return 'classify';
+  if (state.approval?.status === 'requires_recheck') return 'approval_recheck';
   if (state.planning?.manifestEligible) {
-    if (!state.manifest) return 'manifest';
-    return state.manifest.unresolved || state.manifest.blockers?.length ? 'manifest_blocked' : 'approval';
+    const planDigest=digest(state.planning);
+    if (!state.manifest || (state.manifest.planDigest && state.manifest.planDigest!==planDigest)) return 'manifest';
+    if (state.manifest.unresolved || state.manifest.blockers?.length) return 'manifest_blocked';
+    if (state.approval?.status === 'approved') return 'approved';
+    return 'approval';
   }
   if (state.classification?.incomplete || state.classification?.totals.review.count) return 'blocked';
   if (state.global?.incomplete || state.skipped || !downstream) return 'blocked';

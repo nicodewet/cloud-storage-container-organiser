@@ -57,10 +57,11 @@ inventory fingerprint and kept separately from chat. A restart checks
 saved pages against S3 on first reuse. A mismatch invalidates dependent
 findings and prompts a rescan. Concurrent source changes remain possible.
 
-The server exposes no planning, approval or execution route. Completion
-requires trusted downstream records for the same scope, destination and
-manifest. Only tests supply simulated reconciliation records. The current
-app stops at unresolved investigation requirements.
+The server exposes authenticated plan, manifest review and manifest approval
+routes. Approval binds a durable private record to one current manifest, plan
+and source/destination scope. It does not execute migration. Completion still
+requires trusted downstream reconciliation records for the same scope,
+destination and manifest. Only tests supply simulated reconciliation records.
 
 ## Persistent investigation
 
@@ -69,7 +70,9 @@ source and destination identity pair, prefix, role and regions. One local proces
 A saved cursor advances only after the page is written. Checksums detect
 accidental corruption of page and progress files. File permissions protect
 local data. These checks are not protection against a malicious local owner.
-No transcript, credentials or pending approval is restored.
+No transcript or credentials is restored. Download prompts are
+conversation-local. Manifest approvals live in separate protected mission
+state and are exposed again only after saved source evidence passes recheck.
 
 [Logical inventory](../src/inventory.mjs) uses these pages as the durable
 source of root records. Reopening a mission recomputes type totals during
@@ -93,9 +96,13 @@ mappings from validated logical inventory and current comparison and
 classification evidence. The [manifest module](../src/manifest.mjs)
 canonicalizes a ready plan, computes a SHA-256 digest and stores a private
 versioned artifact through the mission checkpoint. Authenticated routes can
-review bounded pages. Generation and review do not perform destination
-requests or authorize execution. Cost estimates are explicitly unavailable
-until pricing assumptions are configured.
+review bounded pages. Review exposes the digest, scope, evidence and mappings.
+The authenticated approval route accepts only the active revision and exact
+digest, then persists a checksummed approval record bound to the plan and
+source/destination identity. Plan, evidence and manifest changes invalidate
+approval. Restart requires source recheck. Generation, review and approval
+do not perform destination requests or execute migration. Cost estimates are
+explicitly unavailable until pricing assumptions are configured.
 
 ### ZIP inspection
 
