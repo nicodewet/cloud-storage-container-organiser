@@ -53,10 +53,11 @@ logical occurrences, defaults to preserving content, validates proposed
 destination paths, detects normalized key collisions, and rejects exclusions
 without matching verified duplicate or confident classification evidence.
 The plan is stored with a checkpoint basis and rebuilt when evidence changes.
-The browser displays disposition counts, blockers and the first 100 editable
-mappings. A separate `storage-planner-v1` agent suggests folders and mapping
-paths for at most those first 100 occurrences. The backend validates every
-reference and path; the model cannot set dispositions. The agent can ask
+The browser pages editable mappings in groups of 100 and keeps unsaved edits
+when changing pages. A separate `storage-planner-v1` agent suggests folders
+and mapping paths for one page per request; the browser can iterate over every
+page in the plan. The backend validates every reference and path; the model
+cannot set dispositions. The agent can ask
 specific bounded questions and explain how an answer informs organization.
 Answers are checkpointed as user context separately from storage evidence and
 are passed to the next refinement. The browser allows reviewing and applying
@@ -72,13 +73,13 @@ dispositions and uncertain classifications remain visible in the manifest
 and block approval. Structural archive failures are recorded with their
 saved failure reason. No cloud writes or live provider calls are made.
 
-SPEC-008 remains **incomplete**. The cost-estimate and agent-planning
-increments passed the 128-test backend suite and all three Firefox manifest
-and planning question/answer checks. Its recommendations currently cover only the
-first 100 occurrences. Planning still needs full editing and iterative
-recommendations across every occurrence, comprehensive restart/invalidation
-and hostile-model tests, and complete SPEC-013 workflow integration. No
-acceptance criteria should be marked complete from this increment alone.
+SPEC-008 remains **incomplete**. Planning now supports editing and suggestion
+requests across the complete inventory in bounded pages. All 129 backend
+tests pass. Firefox checks exercise the all-pages suggestion loop, occurrence
+101 edits, question and answer refinement, manifest review and approval.
+Broader restart and invalidation coverage and complete SPEC-013 workflow
+integration remain.
+No acceptance criteria should be marked complete from this increment alone.
 
 ## [SPEC-009](009-deterministic-migration-manifest/spec.md) · Deterministic migration manifest
 

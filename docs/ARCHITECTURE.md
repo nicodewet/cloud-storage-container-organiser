@@ -94,8 +94,9 @@ request and cost counters.
 The [planning module](../src/planning.mjs) produces deterministic occurrence
 mappings from validated logical inventory and current comparison and
 classification evidence. The `storage-planner-v1` agent can return bounded,
-validated folder and destination-path suggestions for the first 100 planned
-occurrences. Suggestions cannot set dispositions. Specific questions include
+validated folder and destination-path suggestions for one 100-occurrence page
+at a time. The browser can iterate over all pages, and mapping edits are
+paginated and checkpointed page by page. Suggestions cannot set dispositions. Specific questions include
 their purpose and affected occurrence IDs; answers are checkpointed as user
 planning context and supplied separately on the next refinement. The
 suggestions and answers remain bound to current plan evidence. The

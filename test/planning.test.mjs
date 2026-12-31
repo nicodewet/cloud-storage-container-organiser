@@ -78,30 +78,53 @@ test('agent suggestions are validated, persisted separately and use contextual a
   for(const path of ['/scan','/assess','/verify','/classify']) await (await f.post(path,{revision})).text();
   const initial=await (await f.post('/plan',{revision,updates:[]})).json();
   occurrenceId=initial.items[0].id;
-  const response=await f.post('/plan-suggest',{revision});
+  const response=await f.post('/plan-suggest',{revision,page:0});
   assert.equal(response.status,200,await response.clone().text());
   const events=(await response.text()).trim().split('\n').map(line=>JSON.parse(line));
   const saved=events.find(event=>event.planning)?.planning;
-  assert.equal(saved.suggestion.mappings[0].id,initial.items[0].id);
+  assert.equal(saved.suggestion.pages[0].mappings[0].id,initial.items[0].id);
   assert.equal(saved.items[initial.items[0].id].disposition,'preserve');
   assert.ok(f.bodies.at(-1).includes('alpha/notes.txt'));
-  const answered=await f.post('/planning-answer',{revision,questionId:'project-purpose',answer:'Keep it separate under alpha.'});
-  assert.equal(answered.status,200,await answered.clone().text());
-  const context=await answered.json();
+  const answered=await f.post('/planning-answer',{revision,questionId:'p0-project-purpose',answer:'Keep it separate under alpha.'});
+  assert.equal(answered.status,204,await answered.clone().text());
+  const context=await (await f.post('/plan',{revision,updates:[]})).json();
   assert.equal(context.suggestion,null);
   assert.equal(context.userContext[0].source,'user-provided-planning-context');
   assert.equal(context.userContext[0].answer,'Keep it separate under alpha.');
-  await (await f.post('/plan-suggest',{revision})).text();
+  await (await f.post('/plan-suggest',{revision,page:0})).text();
   assert.ok(f.bodies.at(-1).includes('Keep it separate under alpha.'));
-  const rejected=(await f.post('/plan-suggest',{revision})).text();
+  const rejected=(await f.post('/plan-suggest',{revision,page:0})).text();
   const rejectedEvents=(await rejected).trim().split('\n').map(line=>JSON.parse(line));
   assert.ok(rejectedEvents.some(event=>event.reason==='invalid_planning_suggestion'));
   assert.ok(!rejectedEvents.some(event=>event.planning));
   const stillSaved=await (await f.post('/plan',{revision,updates:[]})).json();
-  assert.equal(stillSaved.suggestion.mappings[0].destinationPath,'projects/alpha/notes.txt');
+  assert.equal(stillSaved.suggestion.pages[0].mappings[0].destinationPath,'projects/alpha/notes.txt');
   assert.equal(stillSaved.userContext[0].answer,'Keep it separate under alpha.');
   const unsafe=JSON.stringify({folders:[],mappings:[{id:initial.items[0].id,destinationPath:'x',rationale:'x',disposition:'exclude-duplicate'}],questions:[]});
   assert.throws(()=>validatePlanningSuggestion(initial,unsafe),error=>error.code==='invalid_planning_suggestion');
+});
+
+test('every occurrence can be edited and agent suggestions are scoped to each 100-item page', async t => {
+  const missionRoot=mkdtempSync(join(tmpdir(),'planning-pages-'));
+  t.after(()=>rmSync(missionRoot,{recursive:true,force:true}));
+  const emptySuggestion=JSON.stringify({folders:[],mappings:[],questions:[]});
+  const f=await fixture(t,{missionRoot,destination:'target-demo',calls:[overview,null],reply:emptySuggestion,
+    objects:Array.from({length:101},(_,index)=>({name:`records/item-${String(index).padStart(3,'0')}.txt`,size:index+1}))});
+  const {revision}=await f.reset();
+  for(const path of ['/scan','/assess','/verify','/classify']) await (await f.post(path,{revision})).text();
+  const plan=await (await f.post('/plan',{revision,updates:[]})).json();
+  assert.equal(plan.items.length,101);
+  const secondPage=await f.post('/plan-suggest',{revision,page:1});
+  assert.equal(secondPage.status,200,await secondPage.clone().text());
+  const secondEvents=(await secondPage.text()).trim().split('\n').map(line=>JSON.parse(line));
+  const saved=secondEvents.find(event=>event.planning).planning;
+  assert.equal(saved.suggestion.pages[1].scopeCount,1);
+  assert.equal(saved.suggestion.pageCount,2);
+  assert.ok(JSON.parse(f.bodies.at(-1)).messages.some(message=>message.content?.includes('"page":1')));
+  const last=plan.items.at(-1);
+  const edited=await (await f.post('/plan',{revision,updates:[{id:last.id,destinationPath:'organized/last.txt'}]})).json();
+  assert.equal(edited.items.at(-1).destinationPath,'organized/last.txt');
+  assert.equal((await f.post('/plan-suggest',{revision,page:2})).status,400);
 });
 
 test('manifest accounts archive directory entries as structure without copy operations', async t => {

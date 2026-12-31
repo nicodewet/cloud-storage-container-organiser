@@ -1,6 +1,7 @@
 const $ = selector => document.querySelector(selector);
 let code, revision, provider, stopped = false;
-let explorePage = 0;
+let explorePage = 0, planPage = 0, planResult;
+const planEdits = new Map();
 let manifestPageNumber = 0, currentManifestDigest, currentApprovalStatus = null, restoringManifest = false;
 const status = message => $('#status').textContent = message;
 let check;
@@ -122,52 +123,57 @@ $('#exploreMore').addEventListener('click', async () => {
 $('#buildPlan').addEventListener('click', async () => {
   try {
     const result = await (await request('/plan', {revision, updates:[]})).json();
-    const estimate=result.estimates?.cost;
-    const estimateText=estimate?.available ? ` · estimated migration ${usd(estimate.oneTimeMigrationUsd)} · destination storage ${usd(estimate.destinationStorageUsdPerMonth)}/month` : estimate?.reason ? ` · cost estimate incomplete: ${estimate.reason}` : '';
-    const assumptions=estimate?.assumptions;
-    $('#planningAssumptions').textContent=assumptions ? `Planning assumptions: source Standard/non-Standard retrieval rates ${usd(assumptions.egress)} and ${usd(assumptions.retrieval)} per decimal GB, ${usd(assumptions.gets)} per 1,000 GETs, ${usd(assumptions.puts)} per 1,000 PUTs, and ${usd(assumptions.storagePerGbMonth)} per decimal GB-month of destination Standard storage. Reads ${assumptions.sourceGetRequests} source objects (${gb(assumptions.sourceReadBytes)} compressed); writes ${assumptions.destinationPutRequests} retained logical occurrences (${gb(result.totals.destinationBytes)} expanded).` : '';
-    $('#planningStatus').textContent = `${result.totals.occurrences} occurrences accounted for · ${result.totals.preserve} retained · ${result.totals.excluded} excluded · ${result.totals.unresolved} unresolved · ${gb(result.totals.destinationBytes)} estimated expanded destination size${estimateText} · ${result.ready ? 'Ready for manifest generation' : result.manifestEligible ? 'Manifest available for review with blockers' : 'Planning blocked'}`;
-    $('#createManifest').hidden = !result.manifestEligible;
-    $('#planningBlockers').replaceChildren();
-    for (const blocker of result.blockers) { const li = document.createElement('li'); li.textContent = blocker.code.replaceAll('_',' '); $('#planningBlockers').append(li); }
-    $('#planningItems').replaceChildren();
-    for (const item of result.items.slice(0,100)) {
-      const li=document.createElement('li');
-      const label=document.createElement('label'); label.textContent=item.sourcePath+' → ';
-      const path=document.createElement('input'); path.value=item.destinationPath; path.maxLength=1024; path.dataset.id=item.id; path.className='planPath'; label.append(path);
-      const disposition=document.createElement('select'); disposition.dataset.id=item.id; disposition.className='planDisposition';
-      for(const value of ['preserve','extract-preserve','exclude-duplicate','exclude-unnecessary','unresolved']){const option=document.createElement('option'); option.value=value; option.textContent=value; option.selected=value===item.disposition; disposition.append(option);}
-      li.append(label,disposition,document.createTextNode(` · ${item.size} bytes · ${item.evidence}`)); $('#planningItems').append(li);
-    }
-    $('#savePlan').hidden = false;
-    $('#suggestPlan').hidden = !result.complete;
-    renderPlanningSuggestion(result.suggestion, result.userContext);
+    showPlanResult(result);
   } catch { $('#planningStatus').textContent = 'Planning evidence is unavailable or stale. Complete the required investigation steps and retry.'; }
 });
+function planningSuggestionPages(suggestion) {
+  if(suggestion?.pages) return suggestion.pages;
+  return suggestion?.folders ? {0:suggestion} : {};
+}
+function renderPlanItems() {
+  if(!planResult) return;
+  const items=planResult.items, pageCount=Math.max(1,Math.ceil(items.length/100));
+  planPage=Math.min(planPage,pageCount-1);
+  $('#planPageStatus').textContent=items.length ? `Occurrences ${planPage*100+1}–${Math.min(items.length,(planPage+1)*100)} of ${items.length} · page ${planPage+1} of ${pageCount}` : 'No logical occurrences in the current inventory.';
+  $('#planPagePrevious').hidden=planPage===0; $('#planPageNext').hidden=planPage+1>=pageCount;
+  $('#planningItems').replaceChildren();
+  for(const item of items.slice(planPage*100,(planPage+1)*100)) {
+    const edit=planEdits.get(item.id);
+    const li=document.createElement('li'); const label=document.createElement('label'); label.textContent=item.sourcePath+' → ';
+    const path=document.createElement('input'); path.value=edit?.destinationPath??item.destinationPath; path.maxLength=1024; path.dataset.id=item.id; path.className='planPath'; label.append(path);
+    const disposition=document.createElement('select'); disposition.dataset.id=item.id; disposition.className='planDisposition';
+    for(const value of ['preserve','extract-preserve','exclude-duplicate','exclude-unnecessary','unresolved']) { const option=document.createElement('option'); option.value=value; option.textContent=value; option.selected=value===(edit?.disposition??item.disposition); disposition.append(option); }
+    const capture=()=>planEdits.set(item.id,{destinationPath:path.value,disposition:disposition.value});
+    path.addEventListener('input',capture); disposition.addEventListener('change',capture);
+    li.append(label,disposition,document.createTextNode(` · ${item.size} bytes · ${item.evidence}`)); $('#planningItems').append(li);
+  }
+}
 function renderPlanningSuggestion(suggestion, userContext = []) {
+  const pages=planningSuggestionPages(suggestion), current=pages[planPage];
   const panel=$('#planningSuggestion');
-  panel.hidden=!suggestion;
+  panel.hidden=!current && !(userContext?.length);
   $('#suggestedFolders').replaceChildren(); $('#suggestedMappings').replaceChildren(); $('#planningQuestions').replaceChildren();
-  if(suggestion) {
-    $('#suggestionScope').textContent=`Model recommendations cover ${suggestion.scopeCount} of ${suggestion.totalCount} occurrences${suggestion.truncated ? ' (first 100 only)' : ''}. ${userContext?.length ?? 0} saved planning-context answers. They are suggestions, not evidence or approved changes.`;
-    for(const folder of suggestion.folders) {
+  if(current) {
+    const completed=Object.keys(pages).length;
+    $('#suggestionScope').textContent=`Agent suggestions cover page ${planPage+1} of ${suggestion.pageCount} · ${current.scopeCount} occurrences on this page · ${completed} of ${suggestion.pageCount} pages suggested · ${userContext?.length ?? 0} saved planning-context answers. Suggestions are not evidence or approved changes.`;
+    for(const folder of current.folders) {
       const li=document.createElement('li');
       li.textContent=`${folder.path} · ${folder.rationale} · based on ${folder.occurrenceIds.length} occurrences`;
       $('#suggestedFolders').append(li);
     }
-    for(const mapping of suggestion.mappings) {
+    for(const mapping of current.mappings) {
       const li=document.createElement('li');
       const item=document.createElement('span'); item.textContent=`${mapping.destinationPath} · ${mapping.rationale} `;
       const apply=document.createElement('button'); apply.type='button'; apply.textContent='Apply this path';
       apply.addEventListener('click',async()=>{
         apply.disabled=true;
-        try { await request('/plan',{revision,updates:[{id:mapping.id,destinationPath:mapping.destinationPath}]}); await request('/plan',{revision,updates:[]}).then(r=>r.json()).then(showPlanResult); }
+        try { planEdits.delete(mapping.id); const changed=await (await request('/plan',{revision,updates:[{id:mapping.id,destinationPath:mapping.destinationPath}]})).json(); showPlanResult(changed); }
         catch { $('#suggestionStatus').textContent='The suggested path was rejected by plan validation. Review the current mapping.'; }
         finally { apply.disabled=false; }
       });
       li.append(item,apply); $('#suggestedMappings').append(li);
     }
-    for(const question of suggestion.questions) {
+    for(const question of current.questions) {
       const form=document.createElement('form'); form.className='planningQuestion';
       const prompt=document.createElement('p'); prompt.textContent=question.question;
       const why=document.createElement('p'); why.textContent='What this informs: '+question.why;
@@ -176,36 +182,46 @@ function renderPlanningSuggestion(suggestion, userContext = []) {
       form.append(prompt,why,input,submit);
       form.addEventListener('submit',async event=>{
         event.preventDefault(); submit.disabled=true;
-        try { await request('/planning-answer',{revision,questionId:question.id,answer:input.value}); $('#suggestionStatus').textContent='Planning context saved separately from storage evidence. Refining suggestions…'; await run('plan-suggest'); }
+        try { await request('/planning-answer',{revision,questionId:question.id,answer:input.value}); $('#suggestionStatus').textContent='Planning context saved separately from storage evidence. Refining suggestions…'; await run('plan-suggest',undefined,question.page ?? planPage); }
         catch { $('#suggestionStatus').textContent='The answer could not be saved. Refresh the current plan and retry.'; }
         finally { submit.disabled=false; }
       });
       $('#planningQuestions').append(form);
     }
-  }
+  } else $('#suggestionScope').textContent=userContext?.length ? 'No agent suggestion is saved for this page yet.' : '';
   $('#planningContext').replaceChildren();
   for(const row of userContext ?? []) { const li=document.createElement('li'); li.textContent=`Context, not storage evidence · ${row.question} Answer: ${row.answer}`; $('#planningContext').append(li); }
   $('#planningContextDetails').hidden=!(userContext?.length);
 }
 function showPlanResult(result) {
+  if(!Array.isArray(result.items)) result={...result,items:Object.entries(result.items??{}).map(([id,item])=>({id,...item}))};
+  planResult=result;
   const estimate=result.estimates?.cost;
+  const assumptions=estimate?.assumptions;
+  $('#planningAssumptions').textContent=assumptions ? `Planning assumptions: source transfer and non-Standard retrieval rates ${usd(assumptions.egress)} and ${usd(assumptions.retrieval)} per decimal GB, ${usd(assumptions.gets)} per 1,000 GETs, ${usd(assumptions.puts)} per 1,000 PUTs, and ${usd(assumptions.storagePerGbMonth)} per decimal GB-month of destination Standard storage. Reads ${assumptions.sourceGetRequests} source objects (${gb(assumptions.sourceReadBytes)} compressed); writes ${assumptions.destinationPutRequests} retained logical occurrences (${gb(result.totals.destinationBytes)} expanded).` : '';
   const estimateText=estimate?.available ? ` · estimated migration ${usd(estimate.oneTimeMigrationUsd)} · destination storage ${usd(estimate.destinationStorageUsdPerMonth)}/month` : estimate?.reason ? ` · cost estimate incomplete: ${estimate.reason}` : '';
   $('#planningStatus').textContent = `${result.totals.occurrences} occurrences accounted for · ${result.totals.preserve} retained · ${result.totals.excluded} excluded · ${result.totals.unresolved} unresolved · ${gb(result.totals.destinationBytes)} estimated expanded destination size${estimateText} · ${result.ready ? 'Ready for manifest generation' : result.manifestEligible ? 'Manifest available for review with blockers' : 'Planning blocked'}`;
   $('#createManifest').hidden=!result.manifestEligible;
   $('#planningBlockers').replaceChildren();
   for(const blocker of result.blockers) { const li=document.createElement('li'); li.textContent=blocker.code.replaceAll('_',' '); $('#planningBlockers').append(li); }
-  $('#planningItems').replaceChildren();
-  for(const item of result.items.slice(0,100)) {
-    const li=document.createElement('li'); const label=document.createElement('label'); label.textContent=item.sourcePath+' → ';
-    const path=document.createElement('input'); path.value=item.destinationPath; path.maxLength=1024; path.dataset.id=item.id; path.className='planPath'; label.append(path);
-    const disposition=document.createElement('select'); disposition.dataset.id=item.id; disposition.className='planDisposition';
-    for(const value of ['preserve','extract-preserve','exclude-duplicate','exclude-unnecessary','unresolved']) { const option=document.createElement('option'); option.value=value; option.textContent=value; option.selected=value===item.disposition; disposition.append(option); }
-    li.append(label,disposition,document.createTextNode(` · ${item.size} bytes · ${item.evidence}`)); $('#planningItems').append(li);
-  }
-  $('#savePlan').hidden=false; $('#suggestPlan').hidden=!result.complete;
+  renderPlanItems();
+  $('#savePlan').hidden=!result.items.length; $('#suggestPlan').hidden=!result.complete || !result.items.length;
   renderPlanningSuggestion(result.suggestion,result.userContext);
 }
-$('#suggestPlan').addEventListener('click',()=>{ $('#suggestionStatus').textContent='Asking the agent to review the first 100 mappings…'; run('plan-suggest'); });
+$('#planPagePrevious').addEventListener('click',()=>{planPage--;renderPlanItems();renderPlanningSuggestion(planResult?.suggestion,planResult?.userContext);});
+$('#planPageNext').addEventListener('click',()=>{planPage++;renderPlanItems();renderPlanningSuggestion(planResult?.suggestion,planResult?.userContext);});
+$('#suggestPlan').addEventListener('click',async()=>{
+  if(!planResult) return;
+  const pages=Math.ceil(planResult.items.length/100);
+  for(let page=0;page<pages;page++) {
+    if(planningSuggestionPages(planResult.suggestion)[page]) continue;
+    planPage=page; renderPlanItems(); renderPlanningSuggestion(planResult.suggestion,planResult.userContext);
+    $('#suggestionStatus').textContent=`Asking the agent to suggest organization for occurrence page ${page+1} of ${pages}…`;
+    await run('plan-suggest',undefined,page);
+    if(!planningSuggestionPages(planResult?.suggestion)[page]) { $('#suggestionStatus').textContent=`Suggestions stopped at page ${page+1}. Review the status and retry when ready.`; return; }
+  }
+  $('#suggestionStatus').textContent='Agent suggestions cover every occurrence page. Review them page by page.';
+});
 $('#createManifest').addEventListener('click', async () => {
   try {
     const response = await request('/manifest',{revision});
@@ -270,7 +286,7 @@ $('#declineManifest').addEventListener('click',async()=>{
 $('#savePlan').addEventListener('click', async () => {
   const updates = Array.from(document.querySelectorAll('.planPath')).map(path => ({id:path.dataset.id,destinationPath:path.value,
     disposition:document.querySelector(`.planDisposition[data-id="${path.dataset.id}"]`).value}));
-  try { await (await request('/plan',{revision,updates})).json(); $('#buildPlan').click(); }
+  try { const result=await (await request('/plan',{revision,updates})).json(); for(const update of updates) planEdits.delete(update.id); showPlanResult(result); $('#suggestionStatus').textContent='Saved changes for these occurrences.'; }
   catch { $('#planningStatus').textContent='Planning changes were rejected. Check destination paths and evidence-supported exclusions.'; }
 });
 const number = value => value.toLocaleString('en-US', { maximumFractionDigits: 6 });
@@ -715,7 +731,7 @@ $('#ask').onsubmit = event => {
   const question = $('#question').value.trim();
   if (question) run('ask', question);
 };
-async function run(action, question) {
+async function run(action, question, page) {
   busy(true);
   $('#controls').hidden = false;
   $('#jobNotice').hidden = true;
@@ -737,7 +753,7 @@ async function run(action, question) {
   $('#cancel').textContent = action === 'ask' || planningAction ? 'Cancel and end chat' : 'Cancel';
   try {
     const rules = action === 'classify' ? Array.from(document.querySelectorAll('#rules input:checked'), el => el.value) : undefined;
-    const response = await request('/' + action, { revision, question, rules });
+    const response = await request('/' + action, { revision, question, rules, ...(planningAction && { page }) });
     if (question) message('You', question);
     else { $('article').replaceChildren(); $('#batch').hidden = true; }
     $('#question').value = '';

@@ -117,3 +117,34 @@ test('Firefox presents a specific planning question and keeps its answer separat
   await page.click('#planningContextDetails summary'); await see('Keep alpha separate.');
   assert.equal(await page.$eval('#planningContextDetails',element=>element.hidden),false);
 });
+
+test('Firefox pages through and saves mappings beyond the first 100 occurrences', {timeout:90000}, async t => {
+  const {default:puppeteer}=await import(process.env.PUPPETEER_MODULE||'puppeteer-core');
+  const root=mkdtempSync(join(tmpdir(),'planning-pages-browser-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const app=await fixture(t,{missionRoot:root,destination:'target-demo',calls:[overview,null],reply:JSON.stringify({folders:[],mappings:[],questions:[]}),
+    objects:Array.from({length:101},(_,index)=>({name:`records/item-${String(index).padStart(3,'0')}.txt`,size:index+1}))});
+  let info=await app.reset();
+  for(const path of ['/scan','/assess','/verify','/classify']) await (await app.post(path,{revision:info.revision})).text();
+  await (await app.post('/plan',{revision:info.revision,updates:[]})).text();
+  info=await app.reset();
+  const browser=await puppeteer.launch({browser:'firefox',executablePath:process.env.FIREFOX,headless:true,args:['-no-remote','-new-instance']});
+  t.after(()=>browser.close());
+  const page=await browser.newPage(); page.setDefaultTimeout(15000);
+  await page.goto(app.origin); await page.type('#code',app.code); await page.click('#login button');
+  await page.waitForFunction(()=>!document.querySelector('#buildPlan').hidden);
+  await page.click('#buildPlan'); await page.waitForFunction(()=>!document.querySelector('#planPageNext').hidden);
+  await page.click('#suggestPlan');
+  await page.waitForFunction(()=>document.querySelector('#suggestionStatus').textContent.includes('suggestions cover every occurrence page'));
+  assert.match(await page.$eval('#suggestionScope',element=>element.textContent),/2 of 2 pages suggested/);
+  await page.click('#planPagePrevious');
+  await page.$eval('.planPath',element=>{element.value='draft/first.txt';element.dispatchEvent(new Event('input',{bubbles:true}));});
+  await page.click('#planPageNext');
+  assert.match(await page.$eval('#planningItems li label',element=>element.textContent),/item-100\.txt/);
+  await page.$eval('.planPath',element=>{element.value='organized/final.txt';element.dispatchEvent(new Event('input',{bubbles:true}));});
+  await page.click('#planPagePrevious');
+  assert.equal(await page.$eval('.planPath',element=>element.value),'draft/first.txt');
+  await page.click('#planPageNext'); await page.click('#savePlan');
+  await page.waitForFunction(()=>document.querySelector('#suggestionStatus').textContent.includes('Saved changes for these occurrences'));
+  assert.equal(await page.$eval('.planPath',element=>element.value),'organized/final.txt');
+});

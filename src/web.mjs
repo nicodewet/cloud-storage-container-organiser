@@ -14,7 +14,7 @@ import { boundedBody, checkAccess } from './provider.mjs';
 import { investigation } from './investigation.mjs';
 import { downloadRates } from './download-approval.mjs';
 import { explore, inspectOccurrence } from './explorer.mjs';
-import { makePlan, planningPrompt } from './planning.mjs';
+import { makePlan, PLAN_PAGE_SIZE, planningPrompt } from './planning.mjs';
 import { generateManifest, manifestPage } from './manifest.mjs';
 
 const assets = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css']]
@@ -160,23 +160,32 @@ export async function startWeb(options) {
             input.answer.length > 2000 || /[\p{C}]/u.test(input.answer) || sensitive(input.answer)) return deny(400);
         let plan;
         try { plan = mission.planningRecord?.(); } catch { return deny(409); }
-        const question = plan?.suggestion?.questions?.find(row => row.id === input.questionId);
+        const suggestions = plan?.suggestion?.pages ? Object.values(plan.suggestion.pages) : plan?.suggestion ? [plan.suggestion] : [];
+        const question = suggestions.flatMap(row => row.questions ?? []).find(row => row.id === input.questionId);
         if (!plan?.complete || !question || mission.recheck || mission.state.stale) return deny(409);
         const context = (plan.userContext ?? []).filter(row => row.questionId !== question.id);
         if (context.length >= 20) return deny(409);
         context.push({ source: 'user-provided-planning-context', questionId: question.id,
           question: question.question, why: question.why, answer: input.answer.trim(), at: Date.now() });
         try {
-          mission.savePlanning({ ...plan, userContext: context, suggestion: null });
-          return res.end(JSON.stringify(mission.planningRecord()));
+          let suggestion = plan.suggestion;
+          if (suggestion?.pages) {
+            const pages = { ...suggestion.pages };
+            delete pages[question.page ?? 0];
+            suggestion = Object.keys(pages).length ? { ...suggestion, pages } : null;
+          } else suggestion = null;
+          mission.savePlanning({ ...plan, userContext: context, suggestion });
+          return res.writeHead(204).end();
         } catch { return deny(400); }
       }
       if (req.url === '/plan-suggest') {
-        if (!chat || input.revision !== revision || !mission || Object.keys(input).length !== 1 ||
+        if (!chat || input.revision !== revision || !mission || Object.keys(input).length !== 2 ||
+            !Number.isSafeInteger(input.page) || input.page < 0 ||
             mission.recheck || mission.state.stale || !mission.state.assessment) return deny(409);
         let plan;
         try { plan = mission.planningRecord?.(); } catch { return deny(409); }
         if (!plan?.complete) return res.writeHead(409, {'content-type':'application/json'}).end(JSON.stringify({blockers:[{code:'planning_incomplete'}]}));
+        if (input.page >= Math.ceil(Object.keys(plan.items).length / PLAN_PAGE_SIZE)) return deny(400);
       }
       if (req.url === '/manifest') {
         if (!chat || input.revision !== revision || !mission || mission.recheck || Object.keys(input).length !== 1) return deny(409);
@@ -282,7 +291,7 @@ export async function startWeb(options) {
       let { question } = input;
       const work = mission && ['/scan', '/archives', '/formats', '/verify', '/rescan', '/assess', '/classify', '/recheck', '/plan-suggest'].includes(req.url);
       if (req.url === '/plan-suggest') {
-        try { question = planningPrompt(mission.planningRecord()); } catch { return deny(409); }
+        try { question = planningPrompt(mission.planningRecord(), input.page); } catch { return deny(409); }
       }
       if (req.url === '/recheck' && !mission?.recheck) return deny(409);
       if (req.url === '/classify') {
@@ -296,7 +305,7 @@ export async function startWeb(options) {
       if (scope.destination && ((req.url === '/ask' && !mission.state.assessment) ||
           (req.url === '/verify' && step() !== 'verify' && !(['classify','blocked'].includes(step()) && mission.state.global?.unknown)) || (req.url === '/scan' && step() !== 'scan'))) return deny(409);
       if (!chat || input.revision !== revision) return deny(400);
-      if (work ? Object.keys(input).length !== (req.url === '/classify' && input.rules !== undefined ? 2 : 1) :
+      if (work ? Object.keys(input).length !== (req.url === '/classify' && input.rules !== undefined || req.url === '/plan-suggest' ? 2 : 1) :
           warning || req.url !== '/ask' || Object.keys(input).length !== 2 ||
           typeof question !== 'string' || !question.trim() || question.length > 2000 || /\p{C}/u.test(question) ||
           sensitive(question)) return deny(400);
@@ -322,7 +331,7 @@ export async function startWeb(options) {
           data.readiness = { warning, retried };
         }
         if (!res.destroyed) res.write(JSON.stringify(data) + '\n');
-      }, abort.signal, action, input.rules);
+      }, abort.signal, action, input.rules, input.page);
       try {
         await active;
         if (work) {

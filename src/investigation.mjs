@@ -12,7 +12,7 @@ import { classify } from './classification.mjs';
 import { verifyGlobal } from './global.mjs';
 import { inspectZip } from './zip.mjs';
 import { clean } from './analysis.mjs';
-import { validatePlanningSuggestion } from './planning.mjs';
+import { PLAN_PAGE_SIZE, validatePlanningSuggestion } from './planning.mjs';
 
 function stateSize(path) {
   const stat = lstatSync(path);
@@ -289,7 +289,7 @@ export function investigation({ scope, provider, model, key, source, limits, rat
     agent?.session.cancel().catch(() => {});
     warn(reason);
   }
-  async function ask(question, send, disconnect, action = 'ask', rules) {
+  async function ask(question, send, disconnect, action = 'ask', rules, planPage = 0) {
     turnModels = turnTools = 0;
     emit = send;
     if (blocked) {
@@ -423,8 +423,11 @@ Current versions only. Listing is ${inventory.truncated ? 'partial; unlisted obj
       else if (!blocked) {
         if (action === 'plan-suggest') {
           const current = mission.planningRecord();
-          const suggestion = validatePlanningSuggestion(current, result.finalOutput ?? '');
-          mission.savePlanning({ ...current, suggestion });
+          const suggestion = validatePlanningSuggestion(current, result.finalOutput ?? '', planPage);
+          const pageCount = Math.ceil(Object.keys(current.items).length / PLAN_PAGE_SIZE);
+          const previousPages = current.suggestion?.pages ?? (current.suggestion?.folders ? { 0: current.suggestion } : {});
+          const pages = { ...previousPages, [planPage]: suggestion };
+          mission.savePlanning({ ...current, suggestion: { version: 1, pageSize: PLAN_PAGE_SIZE, pageCount, pages } });
           audit('planning_suggestion_saved', { folders: suggestion.folders.length, mappings: suggestion.mappings.length,
             questions: suggestion.questions.length, scopedOccurrences: suggestion.scopeCount, truncated: suggestion.truncated });
           emit({ planning: mission.planningRecord() });
