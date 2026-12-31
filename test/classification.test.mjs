@@ -29,7 +29,7 @@ test('repeated paths inside ZIPs remain distinct and unreadable nested RAR stays
     ...[1,2].map(() => ({path:'file.tmp',parent:0,size:7,integrity:'unread'})),
     {path:'secret.RAR',parent:0,issue:'unsupported_archive'},
   ];
-  const report = classify({ state:{pages:1,global:{files:2,bytes:14,incomplete:true}},
+  const report = classify({ state:{pages:1,zip:{done:1},formats:{done:1},global:{files:2,bytes:14,incomplete:true}},
     logicalPage:()=>[root], evidence:kind => kind === 'zip' ? {root:root.id,entries} :
       {root:root.id,index:3,issue:'archive_payload_failed'} });
   assert.equal(report.summary.unresolvedRar,1);

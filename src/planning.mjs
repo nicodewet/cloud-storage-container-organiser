@@ -16,16 +16,26 @@ export function planningInventory(mission) {
   let source=0,zip=0,format=0;
   for(let page=0;page<mission.state.pages;page++) for(const root of mission.logicalPage(page)) {
     if(root.type==='zip') {
-      const report=mission.evidence('zip',zip++);
+      const zipIndex=zip++;
+      if(zipIndex >= (mission.state.zip?.done ?? 0)) {
+        files.push({root,parts:[root.path],size:root.source.size,ref:[source,null,null],key:digest([root.id,null,null]),hash:null,issue:'zip_inspection_incomplete'});
+        source++;
+        continue;
+      }
+      const report=mission.evidence('zip',zipIndex);
       for(const [index,entry] of report.entries.entries()) if(entry.issue) {
         const parts=[root.path,...entryParts(report.entries,index)];
         if(entry.issue==='unsupported_archive') {
-          const extra=mission.evidence('formats',format++);
+          const extraIndex=format++;
+          const extra=extraIndex < (mission.state.formats?.done ?? 0) ? mission.evidence('formats',extraIndex) :
+            { issue:'additional_archive_inspection_incomplete' };
           if(extra.issue) files.push({root,parts,size:entry.size??0,ref:[source,index,null],key:digest([root.id,index,null]),hash:null,issue:extra.issue});
         } else files.push({root,parts,size:entry.size??0,ref:[source,index,null],key:digest([root.id,index,null]),hash:null,issue:entry.issue});
       }
     } else if(root.type==='archive') {
-      const report=mission.evidence('formats',format++);
+      const formatIndex=format++;
+      const report=formatIndex < (mission.state.formats?.done ?? 0) ? mission.evidence('formats',formatIndex) :
+        { issue:'additional_archive_inspection_incomplete' };
       if(report.issue) files.push({root,parts:[root.path],size:root.source.size,ref:[source,null,null],key:digest([root.id,null,null]),hash:null,issue:report.issue});
     }
     source++;
@@ -36,6 +46,17 @@ export function planningInventory(mission) {
 const validKey = value => typeof value === 'string' && value.length > 0 && value.length <= 1024 &&
   !value.startsWith('/') && !value.includes('\\') && !value.split('/').some(part => !part || part === '.' || part === '..') && !/[\p{C}]/u.test(value);
 export const PLAN_PAGE_SIZE = 100;
+const manifestableBlockers = new Set(['uncertain_classification_requires_resolution','duplicate_candidates_unverified',
+  'unresolved_dispositions','duplicate_coverage_incomplete','classification_coverage_incomplete','planning_questions_unresolved']);
+
+export function withPlanningQuestionStatus(plan) {
+  const suggestions = plan.suggestion?.pages ? Object.values(plan.suggestion.pages) : plan.suggestion ? [plan.suggestion] : [];
+  const hasQuestions = suggestions.some(page => (page.questions?.length ?? 0) > 0);
+  const blockers = (plan.blockers ?? []).filter(item => item.code !== 'planning_questions_unresolved');
+  if (hasQuestions) blockers.push(blocker('planning_questions_unresolved'));
+  return { ...plan, blockers, ready: plan.complete && blockers.length === 0,
+    manifestEligible: plan.complete && blockers.every(item => manifestableBlockers.has(item.code)) };
+}
 
 export function planningPrompt(plan, page = 0) {
   const allItems = Array.isArray(plan.items) ? plan.items : Object.entries(plan.items).map(([id,item]) => ({id,...item}));
@@ -202,13 +223,11 @@ export function makePlan(mission, options = {}) {
     userContext: existing?.userContext ?? [], suggestion: updates.length ? null : existing?.suggestion ?? null,
     blockers, complete: items.length === inventory.length,
     ready: items.length === inventory.length && blockers.length === 0,
-    manifestEligible: items.length === inventory.length && blockers.every(item=>[
-      'uncertain_classification_requires_resolution','duplicate_candidates_unverified','unresolved_dispositions',
-      'duplicate_coverage_incomplete','classification_coverage_incomplete'
-    ].includes(item.code)),
+    manifestEligible: items.length === inventory.length && blockers.every(item=>manifestableBlockers.has(item.code)),
     basis: digest([state.fingerprint,state.global,state.classification,state.formats,state.zip]) };
-  mission.savePlanning(plan);
-  return { ...plan, items: items.map(({id,...item}) => ({id,...item})) };
+  const current = withPlanningQuestionStatus(plan);
+  mission.savePlanning(current);
+  return { ...current, items: items.map(({id,...item}) => ({id,...item})) };
 }
 
 function fileVerifiedDuplicate(mission, id) {

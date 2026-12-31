@@ -12,7 +12,7 @@ import { classify } from './classification.mjs';
 import { verifyGlobal } from './global.mjs';
 import { inspectZip } from './zip.mjs';
 import { clean } from './analysis.mjs';
-import { PLAN_PAGE_SIZE, validatePlanningSuggestion } from './planning.mjs';
+import { PLAN_PAGE_SIZE, validatePlanningSuggestion, withPlanningQuestionStatus } from './planning.mjs';
 
 function stateSize(path) {
   const stat = lstatSync(path);
@@ -427,7 +427,7 @@ Current versions only. Listing is ${inventory.truncated ? 'partial; unlisted obj
           const pageCount = Math.ceil(Object.keys(current.items).length / PLAN_PAGE_SIZE);
           const previousPages = current.suggestion?.pages ?? (current.suggestion?.folders ? { 0: current.suggestion } : {});
           const pages = { ...previousPages, [planPage]: suggestion };
-          mission.savePlanning({ ...current, suggestion: { version: 1, pageSize: PLAN_PAGE_SIZE, pageCount, pages } });
+          mission.savePlanning(withPlanningQuestionStatus({ ...current, suggestion: { version: 1, pageSize: PLAN_PAGE_SIZE, pageCount, pages } }));
           audit('planning_suggestion_saved', { folders: suggestion.folders.length, mappings: suggestion.mappings.length,
             questions: suggestion.questions.length, scopedOccurrences: suggestion.scopeCount, truncated: suggestion.truncated });
           emit({ planning: mission.planningRecord() });

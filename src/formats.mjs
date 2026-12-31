@@ -63,7 +63,8 @@ export function* sources(mission) {
   let zip = 0;
   for (let p = 0; p < mission.state.pages; p++) {
     for (const root of mission.logicalPage(p)) {
-      const report = root.type === 'zip' ? mission.evidence('zip', zip++) : undefined;
+      const index = root.type === 'zip' ? zip++ : -1;
+      const report = index >= 0 && index < (mission.state.zip?.done ?? 0) ? mission.evidence('zip', index) : undefined;
       if (report && report.root !== root.id) throw new GuardrailError('invalid_checkpoint');
       yield { root, report };
     }

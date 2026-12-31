@@ -32,7 +32,9 @@ export function logicalInventory(mission, onGap = () => {}) {
         key: identity([root.id, index, extra]) });
     }
     function includeExtra(index, parts) {
-      const result = mission.evidence('formats', format++);
+      const formatIndex = format++;
+      if (formatIndex >= (mission.state.formats?.done ?? 0)) return;
+      const result = mission.evidence('formats', formatIndex);
       if (result.root !== root.id || result.index !== index) throw new GuardrailError('invalid_checkpoint');
       if (result.issue) onGap(parts, result.issue);
       for (const [i, item] of (result.entries ?? []).entries()) {
@@ -40,7 +42,8 @@ export function logicalInventory(mission, onGap = () => {}) {
       }
     }
     if (root.type === 'archive') includeExtra(null, [root.path]);
-    else if (report) {
+    else if (root.type === 'zip') {
+      if (!report) continue;
       for (const [i, e] of report.entries.entries()) {
         const parts = [root.path, ...chain(report.entries, i)];
         if (e.issue === 'unsupported_archive') includeExtra(i, parts);

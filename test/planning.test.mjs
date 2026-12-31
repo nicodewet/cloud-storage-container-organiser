@@ -66,6 +66,42 @@ test('planning accounts for occurrences, blocks unsupported decisions and detect
   assert.doesNotMatch(f.audit(),/photos\/a.jpg/);
 });
 
+test('planning reports the next required evidence step and stays unready', async t => {
+  const missionRoot=mkdtempSync(join(tmpdir(),'planning-prerequisites-'));
+  t.after(()=>rmSync(missionRoot,{recursive:true,force:true}));
+  const payload=zip([{name:'inside.txt',body:'synthetic'}]);
+  const f=await fixture(t,{missionRoot,destination:'target-demo',calls:[overview,null],
+    objects:[{name:'notes.txt',size:12},{name:'backup.zip',size:payload.length},{name:'broken.rar',size:9}],
+    objectData:path=>path.endsWith('backup.zip')?payload:Buffer.from('synthetic')});
+  const {revision}=await f.reset();
+  assert.equal((await f.post('/plan',{revision,updates:[]})).status,400);
+  await (await f.post('/scan',{revision})).text();
+  let plan=await (await f.post('/plan',{revision,updates:[]})).json();
+  assert.equal(plan.ready,false);
+  assert.ok(plan.blockers.some(row=>row.code==='assessment_missing'));
+  assert.ok(plan.blockers.some(row=>row.code==='zip_inspection_incomplete'));
+  assert.ok(plan.blockers.some(row=>row.code==='additional_archive_inspection_incomplete'));
+  assert.ok(plan.blockers.some(row=>row.code==='duplicate_verification_missing'));
+  await (await f.post('/assess',{revision})).text();
+  plan=await (await f.post('/plan',{revision,updates:[]})).json();
+  assert.ok(plan.blockers.some(row=>row.code==='zip_inspection_incomplete'));
+  assert.ok(plan.blockers.some(row=>row.code==='additional_archive_inspection_incomplete'));
+  assert.ok(plan.blockers.some(row=>row.code==='duplicate_verification_missing'));
+  await (await f.post('/archives',{revision})).text();
+  plan=await (await f.post('/plan',{revision,updates:[]})).json();
+  assert.ok(!plan.blockers.some(row=>row.code==='zip_inspection_incomplete'));
+  assert.ok(plan.blockers.some(row=>row.code==='additional_archive_inspection_incomplete'));
+  await (await f.post('/formats',{revision})).text();
+  await (await f.post('/verify',{revision})).text();
+  plan=await (await f.post('/plan',{revision,updates:[]})).json();
+  assert.ok(plan.blockers.some(row=>row.code==='classification_missing'));
+  await (await f.post('/classify',{revision})).text();
+  plan=await (await f.post('/plan',{revision,updates:[]})).json();
+  assert.equal(plan.complete,true);
+  assert.equal(plan.ready,false);
+  assert.equal(plan.manifestEligible,true);
+});
+
 test('agent suggestions are validated, persisted separately and use contextual answers on refinement', async t => {
   const missionRoot=mkdtempSync(join(tmpdir(),'planning-agent-'));
   t.after(()=>rmSync(missionRoot,{recursive:true,force:true}));
@@ -84,11 +120,19 @@ test('agent suggestions are validated, persisted separately and use contextual a
   const saved=events.find(event=>event.planning)?.planning;
   assert.equal(saved.suggestion.pages[0].mappings[0].id,initial.items[0].id);
   assert.equal(saved.items[initial.items[0].id].disposition,'preserve');
+  assert.ok(saved.blockers.some(row=>row.code==='planning_questions_unresolved'));
+  assert.equal(saved.ready,false);
+  assert.equal(saved.manifestEligible,true);
+  const questionManifest=await f.post('/manifest',{revision});
+  assert.equal(questionManifest.status,200,await questionManifest.clone().text());
+  const questionDigest=(await questionManifest.json()).digest;
+  assert.equal((await f.post('/approve',{revision,digest:questionDigest})).status,409);
   assert.ok(f.bodies.at(-1).includes('alpha/notes.txt'));
   const answered=await f.post('/planning-answer',{revision,questionId:'p0-project-purpose',answer:'Keep it separate under alpha.'});
   assert.equal(answered.status,204,await answered.clone().text());
   const context=await (await f.post('/plan',{revision,updates:[]})).json();
   assert.equal(context.suggestion,null);
+  assert.equal(context.ready,true);
   assert.equal(context.userContext[0].source,'user-provided-planning-context');
   assert.equal(context.userContext[0].answer,'Keep it separate under alpha.');
   await (await f.post('/plan-suggest',{revision,page:0})).text();
@@ -148,6 +192,32 @@ test('manifest accounts archive directory entries as structure without copy oper
   assert.equal(manifest.roots[0].role,'source-container');
 });
 
+test('mixed planning inventory retains repeated, nested, packaged and unknown occurrences', async t => {
+  const missionRoot=mkdtempSync(join(tmpdir(),'planning-mixed-'));
+  t.after(()=>rmSync(missionRoot,{recursive:true,force:true}));
+  const nested=zip([{name:'same.txt',body:'nested copy'}]);
+  const payload=zip([{name:'a/same.txt',body:'first copy'},{name:'b/same.txt',body:'second copy'},
+    {name:'paper.docx',body:'synthetic package'},{name:'inner.zip',body:nested}]);
+  const f=await fixture(t,{missionRoot,destination:'target-demo',calls:[overview,null],
+    objects:[{name:'loose.txt',size:9},{name:'unknown.mystery',size:7},{name:'backup-2020.zip',size:payload.length}],
+    objectData:path=>path.endsWith('backup-2020.zip')?payload:Buffer.from('synthetic')});
+  const {revision}=await f.reset();
+  for(const path of ['/scan','/assess','/archives','/verify','/classify']) await (await f.post(path,{revision})).text();
+  const plan=await (await f.post('/plan',{revision,updates:[]})).json();
+  const paths=plan.items.map(item=>item.sourcePath);
+  assert.ok(paths.includes('team/loose.txt'));
+  assert.ok(paths.includes('team/unknown.mystery'));
+  assert.ok(paths.includes('team/backup-2020.zip/a/same.txt'));
+  assert.ok(paths.includes('team/backup-2020.zip/b/same.txt'));
+  assert.ok(paths.includes('team/backup-2020.zip/paper.docx'));
+  assert.ok(paths.includes('team/backup-2020.zip/inner.zip/same.txt'));
+  assert.equal(paths.length,new Set(plan.items.map(item=>item.id)).size);
+  const packaged=plan.items.find(item=>item.sourcePath.endsWith('/paper.docx'));
+  assert.equal(packaged.archived,true);
+  assert.equal(packaged.disposition,'extract-preserve');
+  assert.equal(plan.complete,true);
+});
+
 test('manifest review is blocked after restart until saved source evidence is rechecked', async t => {
   const missionRoot=mkdtempSync(join(tmpdir(),'manifest-recheck-'));
   t.after(()=>rmSync(missionRoot,{recursive:true,force:true}));
@@ -160,6 +230,75 @@ test('manifest review is blocked after restart until saved source evidence is re
   await first.shutdown();
   const resumed=await fixture(t,options); const next=await resumed.reset();
   assert.equal((await resumed.post('/manifest-page',{revision:next.revision,digest:manifest.digest,page:0})).status,409);
+});
+
+test('validated planning and manifest state resume after an unchanged source recheck', async t => {
+  const missionRoot=mkdtempSync(join(tmpdir(),'planning-restart-'));
+  t.after(()=>rmSync(missionRoot,{recursive:true,force:true}));
+  const options={missionRoot,destination:'target-demo',calls:[overview,null],objects:[{name:'notes.txt',size:12}]};
+  const first=await fixture(t,options);
+  const {revision}=await first.reset();
+  for(const path of ['/scan','/assess','/verify','/classify']) await (await first.post(path,{revision})).text();
+  const plan=await (await first.post('/plan',{revision,updates:[]})).json();
+  const manifest=await (await first.post('/manifest',{revision})).json();
+  await first.shutdown();
+
+  const resumed=await fixture(t,options);
+  const pending=await resumed.reset();
+  assert.equal(pending.mission.recheck,true);
+  assert.equal((await resumed.post('/manifest-page',{revision:pending.revision,digest:manifest.digest,page:0})).status,409);
+  await (await resumed.post('/recheck',{revision:pending.revision})).text();
+  const checked=await resumed.reset();
+  assert.equal(checked.mission.next,'approval');
+  assert.equal(checked.mission.planning.items[plan.items[0].id].destinationPath,plan.items[0].destinationPath);
+  assert.equal(checked.mission.manifest.digest,manifest.digest);
+  assert.equal((await resumed.post('/manifest-page',{revision:checked.revision,digest:manifest.digest,page:0})).status,200);
+});
+
+test('reclassification and rescan invalidate downstream planning and manifest state', async t => {
+  const missionRoot=mkdtempSync(join(tmpdir(),'planning-invalidation-'));
+  t.after(()=>rmSync(missionRoot,{recursive:true,force:true}));
+  const f=await fixture(t,{missionRoot,destination:'target-demo',calls:[overview,null],objects:[{name:'notes.txt',size:12}]});
+  const {revision}=await f.reset();
+  for(const path of ['/scan','/assess','/verify','/classify']) await (await f.post(path,{revision})).text();
+  const plan=await (await f.post('/plan',{revision,updates:[]})).json();
+  const manifest=await (await f.post('/manifest',{revision})).json();
+  assert.ok(plan.ready);
+  const changed=await f.post('/classify',{revision});
+  assert.equal(changed.status,200,await changed.clone().text());
+  const events=(await changed.text()).trim().split('\n').map(line=>JSON.parse(line));
+  const afterClassify=events.find(event=>event.mission)?.mission;
+  assert.equal(afterClassify.planning,undefined);
+  assert.equal(afterClassify.manifest,undefined);
+  assert.equal((await f.post('/manifest-page',{revision,digest:manifest.digest,page:0})).status,409);
+  const recreated=await (await f.post('/plan',{revision,updates:[]})).json();
+  assert.equal(recreated.complete,true);
+  const rescan=await f.post('/rescan',{revision});
+  assert.equal(rescan.status,200);
+  await rescan.text();
+  const reset=await f.reset();
+  assert.equal(reset.mission.planning,undefined);
+  assert.equal(reset.mission.manifest,undefined);
+});
+
+test('retrying an unverified duplicate after manifest review invalidates the plan', async t => {
+  const missionRoot=mkdtempSync(join(tmpdir(),'planning-duplicate-retry-'));
+  t.after(()=>rmSync(missionRoot,{recursive:true,force:true}));
+  const f=await fixture(t,{missionRoot,destination:'target-demo',retry:true,calls:[overview,null],
+    objects:[{name:'one.txt',size:12},{name:'two.txt',size:12}]});
+  const {revision}=await f.reset();
+  for(const path of ['/scan','/assess','/verify','/classify']) await (await f.post(path,{revision})).text();
+  const plan=await (await f.post('/plan',{revision,updates:[]})).json();
+  assert.ok(plan.blockers.some(row=>row.code==='duplicate_candidates_unverified'));
+  assert.equal(plan.manifestEligible,true);
+  const manifest=await (await f.post('/manifest',{revision})).json();
+  const response=await f.post('/verify',{revision});
+  assert.equal(response.status,200,await response.clone().text());
+  const events=(await response.text()).trim().split('\n').map(line=>JSON.parse(line));
+  const afterRetry=events.find(event=>event.mission)?.mission;
+  assert.equal(afterRetry.planning,undefined);
+  assert.equal(afterRetry.manifest,undefined);
+  assert.equal((await f.post('/manifest-page',{revision,digest:manifest.digest,page:0})).status,409);
 });
 
 test('manifest unnecessary-file exclusion carries its deterministic rule evidence', async t => {
@@ -325,6 +464,8 @@ test('source changes invalidate an approval before SPEC-011 can consume it', asy
   assert.equal(after.mission.approval.status,'invalidated');
   assert.equal(after.mission.approval.reason,'source_changed');
   assert.equal(after.mission.stale,true);
+  assert.equal(after.mission.planning,undefined);
+  assert.equal(after.mission.manifest,undefined);
   assert.equal((await changedSource.post('/approve',{revision:after.revision,digest:manifest.digest})).status,409);
 });
 
@@ -344,4 +485,11 @@ test('unreadable nested archive is an unresolved manifest occurrence with its fa
   assert.ok(entry);
   assert.equal(entry.unresolvedReason,'unsupported_archive');
   assert.equal(manifest.readyForApproval,false);
+  const retried=await f.post('/formats',{revision});
+  assert.equal(retried.status,200,await retried.clone().text());
+  const events=(await retried.text()).trim().split('\n').map(line=>JSON.parse(line));
+  const afterRetry=events.find(event=>event.mission)?.mission;
+  assert.equal(afterRetry.planning,undefined);
+  assert.equal(afterRetry.manifest,undefined);
+  assert.equal((await f.post('/manifest-page',{revision,digest:manifest.digest,page:0})).status,409);
 });

@@ -99,11 +99,21 @@ at a time. The browser can iterate over all pages, and mapping edits are
 paginated and checkpointed page by page. Suggestions cannot set dispositions. Specific questions include
 their purpose and affected occurrence IDs; answers are checkpointed as user
 planning context and supplied separately on the next refinement. The
-suggestions and answers remain bound to current plan evidence. The
+suggestions and answers remain bound to current plan evidence. Unanswered
+planning questions block readiness while still permitting a complete
+reviewable manifest; approval remains blocked until they are resolved. The
 [manifest module](../src/manifest.mjs)
-canonicalizes a ready plan, computes a SHA-256 digest and stores a private
-versioned artifact through the mission checkpoint. Authenticated routes can
+canonicalizes a complete plan, including unresolved occurrences, computes a
+SHA-256 digest and stores a private versioned artifact through the mission
+checkpoint. Approval still requires a ready plan. Authenticated routes can
 review bounded pages. Review exposes the digest, scope, evidence and mappings.
+SPEC-013 revalidates the checkpointed plan before exposing the next workflow
+action. Restart requires the saved source listing to pass recheck before plan
+or manifest routes resume. Rescan, source changes, classification reruns,
+duplicate rechecks and failed archive retries invalidate dependent planning
+and manifest state; the workflow then returns to the relevant evidence step.
+The browser keeps reclassification and failed archive retry available after
+planning so the user can repair evidence without bypassing these gates.
 The authenticated approval route accepts only the active revision and exact
 digest, then persists a checksummed approval record bound to the plan and
 source/destination identity. Plan, evidence and manifest changes invalidate

@@ -111,6 +111,7 @@ export function openMission(root, scope, limits, audit = () => {}) {
   let recheck = Boolean(scope.destination && state.pages);
   function summary() {
     if (failed) return undefined;
+    if (!recheck && state.planning) planningRecord();
     const { token, fingerprint, assessment, formatVersions, classificationSlot, ...safe } = state;
     if (state.approval?.status === 'approved') {
       if (recheck) safe.approval = { ...state.approval, status: 'requires_recheck' };
@@ -188,6 +189,7 @@ export function openMission(root, scope, limits, audit = () => {}) {
     write(name, report);
     state.disk = disk;
     state.zip = totals;
+    if (state.planning) invalidatePlanning('archive_evidence_changed');
     save();
   }
   function evidence(kind, index) {
@@ -220,24 +222,39 @@ export function openMission(root, scope, limits, audit = () => {}) {
   }
   function planningRecord() {
     if (!state.planning) return null;
-    const record = read('planning');
-    if (digest(record.plan) !== digest(state.planning)) invalid();
+    let record;
+    try { record = read('planning'); }
+    catch { invalidatePlanning('planning_evidence_corrupt'); return null; }
+    if (digest(record.plan) !== digest(state.planning)) {
+      invalidatePlanning('planning_checkpoint_changed');
+      return null;
+    }
     if (record.basis !== digest([state.fingerprint, state.global, state.classification, state.formats, state.zip])) {
-      invalidateApproval('plan_evidence_changed');
-      state.disk -= Buffer.byteLength(JSON.stringify(record)) + 256;
-      delete state.planning;
-      save();
-      unlinkSync(join(dir, 'planning'));
+      invalidatePlanning('plan_evidence_changed');
       return null;
     }
     return record.plan;
+  }
+  function invalidatePlanning(reason) {
+    invalidateApproval(reason);
+    const names = ['planning'];
+    if (state.manifest?.version) names.push('manifest-' + state.manifest.version);
+    for (const name of names) {
+      const path = join(dir, name);
+      if (!existsSync(path)) continue;
+      try { state.disk = Math.max(0, state.disk - Buffer.byteLength(JSON.stringify(read(name))) - 256); }
+      catch { state.disk = Math.max(0, state.disk - lstatSync(path).size); }
+      unlinkSync(path);
+    }
+    delete state.planning;
+    delete state.manifest;
+    save();
   }
   function savePlanning(plan) {
     if (failed || state.stale || !state.complete) invalid();
     const basis = digest([state.fingerprint, state.global, state.classification, state.formats, state.zip]);
     const record = { basis, plan };
-    if (state.approval?.status === 'approved' && state.approval.planDigest !== digest(plan))
-      invalidateApproval('plan_changed');
+    if (state.approval?.status === 'approved' && state.approval.planDigest !== digest(plan)) invalidateApproval('plan_changed');
     if (state.planning) state.disk -= Buffer.byteLength(JSON.stringify(read('planning'))) + 256;
     storeEvidence('planning', record);
     state.planning = plan;
@@ -333,11 +350,13 @@ export function openMission(root, scope, limits, audit = () => {}) {
     if (previous !== undefined) state.disk -= Buffer.byteLength(JSON.stringify(read('classification-' + previous))) + 256;
     state.classification = report.summary;
     state.classificationSlot = slot;
+    if (state.planning) invalidatePlanning('classification_evidence_changed');
     save();
     if (previous !== undefined) unlinkSync(join(dir, 'classification-' + previous));
   }
   function reopenComparison() {
     if (!state.global) return;
+    if (state.planning) invalidatePlanning('duplicate_evidence_reopened');
     const file = join(dir, 'matches');
     check(file);
     state.disk -= Buffer.byteLength(JSON.stringify(read('matches'))) + 256;
@@ -378,6 +397,7 @@ export function openMission(root, scope, limits, audit = () => {}) {
       f.bytes += row.size;
       f.types[row.type] = (f.types[row.type] ?? 0) + 1;
     }
+    if (state.planning) invalidatePlanning('archive_evidence_changed');
     save();
     if (replaced) unlinkSync(join(dir, replaced));
   }
@@ -401,6 +421,7 @@ export function openMission(root, scope, limits, audit = () => {}) {
     state.disk += 145;
   }
   function finishGlobal(report) {
+    if (state.planning) invalidatePlanning('duplicate_evidence_changed');
     storeEvidence('matches', { ...report, basis: state.fingerprint });
     state.global = report.summary;
     save();
@@ -416,6 +437,8 @@ export function openMission(root, scope, limits, audit = () => {}) {
     for (let i = 0; i < (previous.zip?.done ?? 0); i++) unlinkSync(join(dir, 'zip-' + i));
     for (let i = 0; i < (previous.formats?.done ?? 0); i++) unlinkSync(join(dir, 'formats-' + i + (previous.formatVersions?.[i] ? '-new' : '')));
     for (const name of ['matches', 'logical-hashes', 'classification-0', 'classification-1']) if (existsSync(join(dir, name))) unlinkSync(join(dir, name));
+    for (const name of readdirSync(dir))
+      if (name === 'planning' || /^manifest-\d+$/.test(name)) unlinkSync(join(dir, name));
     clearHashes();
   }
   const hashes = new Map();
@@ -481,7 +504,8 @@ export function openMission(root, scope, limits, audit = () => {}) {
     get recheck() { return recheck; },
     checked() { recheck = false; currentApproval(); },
     invalidate() {
-      invalidateApproval('source_changed');
+      if (state.planning || state.manifest) invalidatePlanning('source_changed');
+      else invalidateApproval('source_changed');
       state.stale = true;
       state.complete = false;
       delete state.assessment;

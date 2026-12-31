@@ -139,9 +139,11 @@ cloud writes are permitted.
 - **AC-010** Exercise plan, model, disk and execution limits and incomplete
   evidence. Verify visible blockers and that no occurrence is silently
   omitted from accounting.
-- **AC-011** Verify only a complete, ready plan can be passed to SPEC-009.
-  Verify SPEC-008 cannot create a migration manifest, formal approval or
-  destination write.
+- **AC-011** Verify only a complete, current plan can be passed to SPEC-009.
+  A plan may be incomplete in readiness because it contains unresolved
+  dispositions or questions; its manifest remains reviewable and cannot
+  advance to approval until those blockers are resolved. Verify SPEC-008
+  cannot create formal approval or perform a destination write.
 - **AC-012** Run relevant regression, negative and browser tests with
   synthetic services and record evidence in specs/DELIVERY.md.
 

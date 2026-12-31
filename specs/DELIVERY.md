@@ -70,16 +70,41 @@ manifest. Estimates remain incomplete while a disposition is unresolved.
 Planning now distinguishes a complete plan that can produce a reviewable
 manifest from a ready plan that can proceed to approval. Unresolved
 dispositions and uncertain classifications remain visible in the manifest
-and block approval. Structural archive failures are recorded with their
+and block approval. Unanswered agent questions block readiness and remain
+visible as manifest blockers; saving an answer removes that question from the
+active suggestion and keeps the answer labeled as user context. Structural archive failures are recorded with their
 saved failure reason. No cloud writes or live provider calls are made.
 
-SPEC-008 remains **incomplete**. Planning now supports editing and suggestion
-requests across the complete inventory in bounded pages. All 129 backend
-tests pass. Firefox checks exercise the all-pages suggestion loop, occurrence
-101 edits, question and answer refinement, manifest review and approval.
-Broader restart and invalidation coverage and complete SPEC-013 workflow
-integration remain.
-No acceptance criteria should be marked complete from this increment alone.
+Planning state is revalidated before SPEC-013 advertises the next action.
+After restart, saved plans and manifests remain unavailable until the source
+listing recheck succeeds; an unchanged recheck restores the saved plan and
+manifest review. Source changes and rescan clear downstream planning records.
+Reclassification and retrying failed additional archives are available after
+planning and clear dependent planning and manifest state before new evidence
+is used. SPEC-013 now guides those recovery paths back through the required
+checks.
+
+The final serial backend suite passes **134/134** and Firefox planning and
+manifest workflows pass **4/4**. The acceptance evidence is:
+
+| Criterion | Evidence |
+| --- | --- |
+| AC-001 | Planning reports scan, assessment, ZIP, additional archive, duplicate and classification blockers; source change and restart tests verify stale evidence is rejected. |
+| AC-002 | The mixed planning fixture retains standalone, unknown, packaged, repeated and nested archive occurrences with distinct IDs and provenance. |
+| AC-003 | Agent suggestion tests distinguish model paths and questions from deterministic dispositions and saved user context; unsupported model exclusions are rejected. |
+| AC-004 | Firefox and backend tests exercise a targeted question, its reason, a separate saved answer, and resumed refinement. Unanswered questions block readiness. |
+| AC-005 | Case-normalized mapping collisions remain visible and block manifest generation. |
+| AC-006 | Verified duplicate and deterministic unnecessary-file exclusions, protected sidecar classification, archive gaps and per-occurrence metadata/provenance are covered by planning, classification and manifest tests. |
+| AC-007 | Deterministic planning estimates check compressed source reads, expanded destination bytes, request counts, and configured one-time and monthly costs. |
+| AC-008 | Restart, unchanged source recheck, source change, scope isolation, rescan, classification rerun, failed archive retry and duplicate retry exercise plan/manifest invalidation. |
+| AC-009 | Hostile suggestions, invalid paths, stale requests and approval attempts are rejected; synthetic storage request counts confirm planning and review perform no destination writes. |
+| AC-010 | Bounded 100-item model pages, inventory and manifest size limits, incomplete archive evidence, and general execution/resource limits fail visibly without dropping accounted occurrences. |
+| AC-011 | A complete unresolved plan produces a reviewable manifest; approval is rejected until the plan is ready. Planning has no approval or destination-write operation. |
+| AC-012 | `node --test --test-concurrency=1 test/*.test.mjs` passed 134/134; `FIREFOX=/Applications/Firefox.app/Contents/MacOS/firefox node test/manifest-browser.mjs` passed 4/4 with synthetic services. |
+
+SPEC-008 is **complete** for its specified planning scope. SPEC-009 and
+SPEC-010 own deterministic manifest details and formal approval; migration
+execution and verification remain later roadmap items.
 
 ## [SPEC-009](009-deterministic-migration-manifest/spec.md) · Deterministic migration manifest
 

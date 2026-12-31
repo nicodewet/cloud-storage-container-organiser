@@ -36,6 +36,10 @@ test('Firefox creates and reviews a non-ready manifest with unresolved items', {
   assert.equal(await page.$eval('#migrationApproval',element=>element.hidden),true);
   assert.equal(app.requests.length,requestsBeforeManifest);
   assert.equal(await page.evaluate(()=>Boolean(window.hacked)),false);
+  await page.click('#classify');
+  await see('The saved plan was invalidated because its supporting evidence changed');
+  assert.equal(await page.$eval('#createManifest',element=>element.hidden),true);
+  assert.equal(await page.$eval('#manifestItems',element=>element.children.length),0);
 });
 
 test('Firefox asks for explicit approval of the current manifest without executing it', {timeout:90000}, async t => {

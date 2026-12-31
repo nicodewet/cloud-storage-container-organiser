@@ -335,7 +335,8 @@ function showInventory(m) {
   const f = m.formats;
   const extra = (m.types?.archive?.count ?? 0) + (m.zip?.issues?.unsupported_archive ?? 0);
   const failedArchives = Object.entries(f?.issues ?? {});
-  const canRetry = failedArchives.length > 0 && ['verify', 'blocked'].includes(m.next);
+  const canRetry = failedArchives.length > 0 && !m.recheck &&
+    ['verify', 'blocked', 'manifest', 'manifest_blocked', 'approval', 'approved'].includes(m.next);
   $('#archiveGap').hidden = !canRetry;
   if (canRetry) $('#archiveGap').textContent = 'Unresolved archives · ' +
     failedArchives.map(([reason,n]) => number(n) + ' × ' + archiveIssue(reason)).join(' · ') +
@@ -417,6 +418,15 @@ function showInventory(m) {
 function showMission(m) {
   $('#mission').hidden = !m;
   if (!m) return;
+  if (!m.planning && planResult) {
+    planResult=null; planEdits.clear(); currentManifestDigest=null;
+    $('#planningStatus').textContent='The saved plan was invalidated because its supporting evidence changed. Review the current evidence and rebuild the plan.';
+    $('#planningBlockers').replaceChildren(); $('#planningItems').replaceChildren();
+    $('#planPageStatus').textContent=''; $('#planPagePrevious').hidden=true; $('#planPageNext').hidden=true;
+    $('#savePlan').hidden=true; $('#suggestPlan').hidden=true; $('#planningSuggestion').hidden=true;
+    $('#createManifest').hidden=true; $('#manifestStatus').textContent='The previous manifest is no longer current.';
+    $('#manifestItems').replaceChildren(); $('#manifestMore').hidden=true; $('#migrationApproval').hidden=true;
+  }
   if(m.planning) showPlanResult({ ...m.planning, items:Object.entries(m.planning.items ?? {}).map(([id,item])=>({id,...item})) });
   currentApprovalStatus=m.approval?.status ?? null;
   showSpend(m.spend);

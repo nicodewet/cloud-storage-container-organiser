@@ -14,7 +14,7 @@ import { boundedBody, checkAccess } from './provider.mjs';
 import { investigation } from './investigation.mjs';
 import { downloadRates } from './download-approval.mjs';
 import { explore, inspectOccurrence } from './explorer.mjs';
-import { makePlan, PLAN_PAGE_SIZE, planningPrompt } from './planning.mjs';
+import { makePlan, PLAN_PAGE_SIZE, planningPrompt, withPlanningQuestionStatus } from './planning.mjs';
 import { generateManifest, manifestPage } from './manifest.mjs';
 
 const assets = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css']]
@@ -174,7 +174,7 @@ export async function startWeb(options) {
             delete pages[question.page ?? 0];
             suggestion = Object.keys(pages).length ? { ...suggestion, pages } : null;
           } else suggestion = null;
-          mission.savePlanning({ ...plan, userContext: context, suggestion });
+          mission.savePlanning(withPlanningQuestionStatus({ ...plan, userContext: context, suggestion }));
           return res.writeHead(204).end();
         } catch { return deny(400); }
       }
@@ -295,15 +295,19 @@ export async function startWeb(options) {
       }
       if (req.url === '/recheck' && !mission?.recheck) return deny(409);
       if (req.url === '/classify') {
-        if (!scope.destination || !mission?.state.global || mission.state.stale || !['classify','blocked'].includes(step())) return deny(409);
+        if (!scope.destination || !mission?.state.global || mission.state.stale ||
+            !['classify','blocked','manifest','manifest_blocked','approval','approved'].includes(step())) return deny(409);
         if (input.rules !== undefined && !validRules(input.rules)) return deny(400);
       }
       if (req.url === '/formats' && (!mission || (step() !== 'formats' &&
-          !(['verify', 'classify', 'blocked'].includes(step()) && Object.keys(mission.state.formats?.issues ?? {}).length)))) return deny(409);
+          !(['verify', 'classify', 'blocked','manifest','manifest_blocked','approval','approved'].includes(step()) &&
+            Object.keys(mission.state.formats?.issues ?? {}).length)))) return deny(409);
       if (req.url === '/archives' && (!mission || step() !== 'archives')) return deny(409);
       if (req.url === '/assess' && (warning || step() !== 'assess')) return deny(409);
+      const retryUnknownDuplicates = req.url === '/verify' && mission?.state.global?.unknown &&
+        ['classify','blocked','manifest','manifest_blocked'].includes(step());
       if (scope.destination && ((req.url === '/ask' && !mission.state.assessment) ||
-          (req.url === '/verify' && step() !== 'verify' && !(['classify','blocked'].includes(step()) && mission.state.global?.unknown)) || (req.url === '/scan' && step() !== 'scan'))) return deny(409);
+          (req.url === '/verify' && step() !== 'verify' && !retryUnknownDuplicates) || (req.url === '/scan' && step() !== 'scan'))) return deny(409);
       if (!chat || input.revision !== revision) return deny(400);
       if (work ? Object.keys(input).length !== (req.url === '/classify' && input.rules !== undefined || req.url === '/plan-suggest' ? 2 : 1) :
           warning || req.url !== '/ask' || Object.keys(input).length !== 2 ||
