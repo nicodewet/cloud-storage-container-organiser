@@ -119,12 +119,28 @@ export function makePlan(mission, options = {}) {
   const bytes = items.filter(item => !item.disposition.startsWith('exclude-') && item.disposition !== 'unresolved')
     .reduce((sum,item) => sum + item.size, 0);
   if (!Number.isSafeInteger(bytes)) throw new GuardrailError('planning_size_limit');
+  const rates = options.rates;
+  const retainedIds = new Set(items.filter(item => !item.disposition.startsWith('exclude-') && item.disposition !== 'unresolved').map(item => item.id));
+  const sourceObjects = new Map(inventory.filter(file => retainedIds.has(file.key)).map(file => [file.root.id, file.root]));
+  const readBytes = [...sourceObjects.values()].reduce((sum, root) => sum + root.source.size, 0);
+  const getRequests = sourceObjects.size;
+  const putRequests = items.filter(item => !item.disposition.startsWith('exclude-') && item.disposition !== 'unresolved').length;
+  const migrationUsd = rates ? readBytes / 1e9 * rates.egress +
+    [...sourceObjects.values()].reduce((sum, root) => sum + (root.source.storageClass && root.source.storageClass !== 'STANDARD' ? root.source.size / 1e9 * rates.retrieval : 0), 0) +
+    getRequests * rates.gets / 1000 + putRequests * rates.puts / 1000 : null;
+  const storageUsdPerMonth = rates ? bytes / 1e9 * rates.storagePerGbMonth : null;
+  const cost = rates ? { available: !items.some(item => item.disposition === 'unresolved'),
+    ...(items.some(item => item.disposition === 'unresolved') && { reason: 'Resolve remaining dispositions for a complete estimate.' }),
+    oneTimeMigrationUsd: migrationUsd === null ? null : Math.round(migrationUsd * 1e9) / 1e9,
+    destinationStorageUsdPerMonth: storageUsdPerMonth === null ? null : Math.round(storageUsdPerMonth * 1e9) / 1e9,
+    assumptions: { ...rates, destinationStorageClass: 'STANDARD', sourceReadBytes: readBytes,
+      sourceGetRequests: getRequests, destinationPutRequests: putRequests } } : { available: false, reason: 'No configured migration pricing assumptions.' };
   if (conflicts.length) blockers.push(blocker('destination_key_conflicts'));
   if (items.some(item => item.disposition === 'unresolved')) blockers.push(blocker('unresolved_dispositions'));
   const plan = { version: 1, items: Object.fromEntries(items.map(({id,...item}) => [id,item])),
     conflicts, totals: { occurrences: items.length, preserve: items.filter(i => ['preserve','extract-preserve'].includes(i.disposition)).length,
       excluded: items.filter(i => i.disposition.startsWith('exclude-')).length, unresolved: items.filter(i => i.disposition === 'unresolved').length,
-      destinationBytes: bytes, sourceBytes: state.bytes }, blockers, complete: items.length === inventory.length,
+      destinationBytes: bytes, sourceBytes: state.bytes }, estimates: { cost }, blockers, complete: items.length === inventory.length,
     ready: items.length === inventory.length && blockers.length === 0,
     manifestEligible: items.length === inventory.length && blockers.every(item=>[
       'uncertain_classification_requires_resolution','duplicate_candidates_unverified','unresolved_dispositions',

@@ -18,6 +18,14 @@ test('planning accounts for occurrences, blocks unsupported decisions and detect
   assert.equal(initial.totals.occurrences,3);
   assert.equal(initial.totals.preserve,3);
   assert.equal(initial.items[0].disposition,'preserve');
+  assert.equal(initial.estimates.cost.available,true);
+  assert.deepEqual(initial.estimates.cost.assumptions && {
+    sourceReadBytes:initial.estimates.cost.assumptions.sourceReadBytes,
+    sourceGetRequests:initial.estimates.cost.assumptions.sourceGetRequests,
+    destinationPutRequests:initial.estimates.cost.assumptions.destinationPutRequests
+  },{sourceReadBytes:32,sourceGetRequests:3,destinationPutRequests:3});
+  assert.ok(initial.estimates.cost.oneTimeMigrationUsd > 0);
+  assert.ok(initial.estimates.cost.destinationStorageUsdPerMonth > 0);
   const [a,b]=initial.items;
   const collision=await (await f.post('/plan',{revision,updates:[
     {id:a.id,destinationPath:'same/file.jpg'},{id:b.id,destinationPath:'SAME/file.jpg'}]})).json();
@@ -31,6 +39,10 @@ test('planning accounts for occurrences, blocks unsupported decisions and detect
   assert.equal(manifestResponse.status,200,await manifestResponse.clone().text());
   const manifest=await manifestResponse.json();
   assert.equal(manifest.total,3);
+  assert.equal(manifest.estimates.cost.available,true);
+  assert.equal(manifest.estimates.cost.assumptions.sourceReadBytes,22);
+  assert.equal(manifest.estimates.cost.assumptions.sourceGetRequests,2);
+  assert.equal(manifest.estimates.cost.assumptions.destinationPutRequests,2);
   assert.match(manifest.digest,/^[a-f0-9]{64}$/);
   const repeat=await (await f.post('/manifest',{revision})).json();
   assert.equal(repeat.digest,manifest.digest);
@@ -116,6 +128,8 @@ test('complete unresolved plan generates reviewable manifest but remains blocked
   assert.equal(plan.complete,true);
   assert.equal(plan.ready,false);
   assert.equal(plan.manifestEligible,true);
+  assert.equal(plan.estimates.cost.available,false);
+  assert.match(plan.estimates.cost.reason,/Resolve remaining dispositions/);
   const manifest=await (await f.post('/manifest',{revision})).json();
   assert.equal(manifest.readyForApproval,false,JSON.stringify(manifest));
   assert.equal(manifest.totals.unresolved,1);

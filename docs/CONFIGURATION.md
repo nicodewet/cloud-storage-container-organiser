@@ -318,7 +318,15 @@ storage classes and network path before approving. Restart after changes.
 | S3_EGRESS_USD_PER_GB | 0.12 | Each decimal GB downloaded |
 | S3_RETRIEVAL_USD_PER_GB | 0.03 | Each decimal GB outside S3 Standard |
 | S3_GET_USD_PER_1000 | 0.01 | 1/1,000 of this rate per attempt |
+| S3_PUT_USD_PER_1000 | 0.005 | 1/1,000 of this rate per planned destination object |
+| S3_STORAGE_USD_PER_GB_MONTH | 0.023 | Each decimal GB of destination Standard storage per month |
 
-These assumptions are not live regional prices or a billing guarantee.
-The estimate excludes discounts, free allowances, taxes, AI usage and
-other services. The app does not query your AWS billing account.
+Planning uses these same assumptions to estimate one time source reads,
+retrieval, transfer and destination PUT requests, plus one month of destination
+Standard storage. Source reads count each source object once when a retained
+occurrence depends on it; PUTs count each retained logical occurrence. It uses
+expanded destination bytes and compressed source object bytes separately. An
+unresolved disposition makes the cost estimate incomplete. These assumptions
+are not live regional prices or a billing guarantee. The estimate excludes
+discounts, free allowances, taxes, AI usage and other services. The app does
+not query your AWS billing account.

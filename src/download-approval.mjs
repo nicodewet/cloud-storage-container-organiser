@@ -1,18 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { GuardrailError } from './s3.mjs';
 
-// Planning assumptions in USD per decimal GB and per 1,000 GETs.
+// Planning assumptions in USD per decimal GB and per 1,000 requests.
 // These are editable estimates, not a live AWS price feed.
 export function downloadRates(env = {}) {
   function rate(name, fallback) {
     const value = env[name] ?? String(fallback);
-    if (!/^\d{1,6}(\.\d{1,10})?$/.test(value)) throw new Error('Invalid USD estimate setting ' + name);
+    if (!/^\d{1,6}(\.\d{1,9})?$/.test(value)) throw new Error('Invalid USD estimate setting ' + name);
     return Number(value);
   }
   return {
     egress: rate('S3_EGRESS_USD_PER_GB', 0.12),
     retrieval: rate('S3_RETRIEVAL_USD_PER_GB', 0.03),
     gets: rate('S3_GET_USD_PER_1000', 0.01),
+    puts: rate('S3_PUT_USD_PER_1000', 0.005),
+    storagePerGbMonth: rate('S3_STORAGE_USD_PER_GB_MONTH', 0.023),
   };
 }
 

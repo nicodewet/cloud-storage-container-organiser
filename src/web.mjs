@@ -51,6 +51,7 @@ export function startupWarning(provider, reason, step = 'scan') {
 
 export async function startWeb(options) {
   const { scope, provider, source, key, audit, limits = WEB_LIMITS } = options;
+  const planningRates = downloadRates();
   const code = randomBytes(24).toString('base64url');
   const secrets = new Set([code, key].filter(Boolean));
   function protect(c) {
@@ -150,7 +151,7 @@ export async function startWeb(options) {
       }
       if (req.url === '/plan') {
         if (!chat || input.revision !== revision || !mission || Object.keys(input).some(key => !['revision','updates'].includes(key))) return deny(409);
-        try { return res.end(JSON.stringify(makePlan(mission, { updates: input.updates ?? [] }))); }
+        try { return res.end(JSON.stringify(makePlan(mission, { updates: input.updates ?? [], rates: planningRates }))); }
         catch { return deny(400); }
       }
       if (req.url === '/manifest') {

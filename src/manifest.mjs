@@ -110,7 +110,7 @@ export function generateManifest(mission, scope, plan) {
   const body = { schemaVersion:1, scope:{source:{bucket:scope.bucket,prefix:scope.prefix,owner:scope.owner,region:scope.region},
     destination:{bucket:scope.destination,owner:scope.destinationOwner,region:scope.destinationRegion}}, roots, occurrences:items,
     gaps, blockers:plan.blockers.map(item=>item.code), estimates:{sourceBytes:mission.state.bytes,destinationExpandedBytes:plan.totals.destinationBytes,
-      cost:{available:false,reason:'No configured migration pricing assumptions.'}}, totals:{sourceObjects:roots.length,
+      cost:plan.estimates?.cost ?? {available:false,reason:'No configured migration pricing assumptions.'}}, totals:{sourceObjects:roots.length,
       logicalOccurrences:items.length,directories:directories.length,archiveContainers:containers.length,preserved:items.filter(x=>x.operation.startsWith('copy_')||x.operation.startsWith('extract_')).length,
       excluded:items.filter(x=>x.operation.startsWith('exclude_')).length,unresolved:items.filter(x=>x.operation==='unresolved').length,
       sourceBytes:mission.state.bytes,destinationExpandedBytes:plan.totals.destinationBytes}};

@@ -54,7 +54,11 @@ destination paths, detects normalized key collisions, and rejects exclusions
 without matching verified duplicate or confident classification evidence.
 The plan is stored with a checkpoint basis and rebuilt when evidence changes.
 The browser displays disposition counts, blockers and the first 100 editable
-mappings. It performs no storage writes.
+mappings. It performs no storage writes. Configurable planning estimates now
+separate compressed source reads, expanded destination bytes, one time
+retrieval/transfer/GET/PUT assumptions and monthly destination Standard
+storage. The same assumptions and estimates are bound into the review
+manifest. Estimates remain incomplete while a disposition is unresolved.
 
 Planning now distinguishes a complete plan that can produce a reviewable
 manifest from a ready plan that can proceed to approval. Unresolved
@@ -62,12 +66,13 @@ dispositions and uncertain classifications remain visible in the manifest
 and block approval. Structural archive failures are recorded with their
 saved failure reason. No cloud writes or live provider calls are made.
 
-SPEC-008 remains **incomplete**. Planning does not yet implement configurable
-storage and migration cost estimates, agent-led contextual questions and
-answers, full editing beyond the first 100 visible mappings, comprehensive
-restart/invalidation and hostile-model tests, or complete SPEC-013 workflow
-integration. No acceptance criteria should be marked complete from this
-increment alone.
+SPEC-008 remains **incomplete**. The cost estimate slice passed the complete
+127-test backend suite and both Firefox manifest review/approval checks.
+Planning still lacks agent-led contextual questions and answers, full editing
+beyond the first 100 visible mappings, comprehensive restart/invalidation and
+hostile-model tests, and complete SPEC-013 workflow integration. The LLM does
+not yet produce or iteratively refine a complete target organisation plan.
+No acceptance criteria should be marked complete from this increment alone.
 
 ## [SPEC-009](009-deterministic-migration-manifest/spec.md) · Deterministic migration manifest
 

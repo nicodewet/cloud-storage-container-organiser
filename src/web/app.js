@@ -122,7 +122,11 @@ $('#exploreMore').addEventListener('click', async () => {
 $('#buildPlan').addEventListener('click', async () => {
   try {
     const result = await (await request('/plan', {revision, updates:[]})).json();
-    $('#planningStatus').textContent = `${result.totals.occurrences} occurrences accounted for · ${result.totals.preserve} retained · ${result.totals.excluded} excluded · ${result.totals.unresolved} unresolved · ${gb(result.totals.destinationBytes)} estimated expanded destination size · ${result.ready ? 'Ready for manifest generation' : result.manifestEligible ? 'Manifest available for review with blockers' : 'Planning blocked'}`;
+    const estimate=result.estimates?.cost;
+    const estimateText=estimate?.available ? ` · estimated migration ${usd(estimate.oneTimeMigrationUsd)} · destination storage ${usd(estimate.destinationStorageUsdPerMonth)}/month` : estimate?.reason ? ` · cost estimate incomplete: ${estimate.reason}` : '';
+    const assumptions=estimate?.assumptions;
+    $('#planningAssumptions').textContent=assumptions ? `Planning assumptions: source Standard/non-Standard retrieval rates ${usd(assumptions.egress)} and ${usd(assumptions.retrieval)} per decimal GB, ${usd(assumptions.gets)} per 1,000 GETs, ${usd(assumptions.puts)} per 1,000 PUTs, and ${usd(assumptions.storagePerGbMonth)} per decimal GB-month of destination Standard storage. Reads ${assumptions.sourceGetRequests} source objects (${gb(assumptions.sourceReadBytes)} compressed); writes ${assumptions.destinationPutRequests} retained logical occurrences (${gb(result.totals.destinationBytes)} expanded).` : '';
+    $('#planningStatus').textContent = `${result.totals.occurrences} occurrences accounted for · ${result.totals.preserve} retained · ${result.totals.excluded} excluded · ${result.totals.unresolved} unresolved · ${gb(result.totals.destinationBytes)} estimated expanded destination size${estimateText} · ${result.ready ? 'Ready for manifest generation' : result.manifestEligible ? 'Manifest available for review with blockers' : 'Planning blocked'}`;
     $('#createManifest').hidden = !result.manifestEligible;
     $('#planningBlockers').replaceChildren();
     for (const blocker of result.blockers) { const li = document.createElement('li'); li.textContent = blocker.code.replaceAll('_',' '); $('#planningBlockers').append(li); }
@@ -148,7 +152,9 @@ $('#createManifest').addEventListener('click', async () => {
 function renderManifest(result) {
   currentManifestDigest=result.digest; manifestPageNumber=0;
   const source=result.scope?.source, destination=result.scope?.destination;
-  $('#manifestStatus').textContent=`Manifest v${result.version} · schema ${result.schemaVersion} · ${result.total} occurrences · SHA-256 ${result.digest} · ${gb(result.totals.destinationExpandedBytes)} expanded destination estimate · ${result.readyForApproval ? 'ready for explicit approval' : result.totals.unresolved+' unresolved, '+result.blockers.length+' blockers, approval blocked'} · cost estimate unavailable`;
+  const cost=result.estimates?.cost;
+  const costText=cost?.available ? ` · estimated migration ${usd(cost.oneTimeMigrationUsd)} · destination storage ${usd(cost.destinationStorageUsdPerMonth)}/month` : cost?.reason ? ` · cost estimate incomplete: ${cost.reason}` : '';
+  $('#manifestStatus').textContent=`Manifest v${result.version} · schema ${result.schemaVersion} · ${result.total} occurrences · SHA-256 ${result.digest} · ${gb(result.totals.destinationExpandedBytes)} expanded destination estimate${costText} · ${result.readyForApproval ? 'ready for explicit approval' : result.totals.unresolved+' unresolved, '+result.blockers.length+' blockers, approval blocked'}`;
   $('#manifestItems').replaceChildren();
   appendManifestItems(result.items);
   $('#manifestMore').hidden=!result.more;
