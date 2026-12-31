@@ -97,7 +97,7 @@ export function openMission(root, scope, limits) {
         addZip(rebuilt, report.summary);
       }
     }
-    for (let i = 0; i < (state.formats?.done ?? 0); i++) read('formats-' + i);
+    for (let i = 0; i < (state.formats?.done ?? 0); i++) read(formatName(i));
     if (state.global && !state.stale) {
       const result = read('matches');
       if (digest(result.summary) !== digest(state.global) || result.basis !== fingerprint) invalid();
@@ -110,11 +110,12 @@ export function openMission(root, scope, limits) {
   let recheck = Boolean(scope.destination && state.pages);
   function summary() {
     if (failed) return undefined;
-    const { token, fingerprint, assessment, ...safe } = state;
+    const { token, fingerprint, assessment, formatVersions, ...safe } = state;
     if (state.stale) {
       delete safe.zip;
       delete safe.formats;
       delete safe.global;
+      delete safe.comparison;
     }
     if (safe.global) {
       const { examples, treeExamples } = read('matches');
@@ -186,7 +187,7 @@ export function openMission(root, scope, limits) {
   function evidence(kind, index) {
     if (failed || state.stale || recheck || !integer(index) || !['zip', 'formats'].includes(kind) ||
         index >= (state[kind]?.done ?? 0)) invalid();
-    return read(kind + '-' + index);
+    return read(kind === 'formats' ? formatName(index) : kind + '-' + index);
   }
   function storeEvidence(name, data) {
     if (failed || state.stale || recheck || !state.complete) invalid();
@@ -195,17 +196,46 @@ export function openMission(root, scope, limits) {
     write(name, data);
     state.disk = disk;
   }
-  function recordFormat(report) {
+  function formatName(index) {
+    return 'formats-' + index + (state.formatVersions?.[index] ? '-new' : '');
+  }
+  function reopenComparison() {
+    if (!state.global) return;
+    const file = join(dir, 'matches');
+    check(file);
+    state.disk -= Buffer.byteLength(JSON.stringify(read('matches'))) + 256;
+    delete state.global;
+    save();
+    unlinkSync(file);
+  }
+  function recordFormat(report, index = state.formats?.done ?? 0) {
     const f = state.formats ??= { done: 0, files: 0, bytes: 0, issues: {}, types: {} };
-    storeEvidence('formats-' + f.done, report);
+    let replaced;
+    if (index < f.done) {
+      const old = evidence('formats', index);
+      if (!old.issue || old.root !== report.root || old.index !== report.index || !f.issues[old.issue]) invalid();
+      // Commit a replacement report before changing its checkpoint pointer.
+      replaced = formatName(index);
+      const next = 'formats-' + index + (state.formatVersions?.[index] ? '' : '-new');
+      storeEvidence(next, report);
+      state.disk -= Buffer.byteLength(JSON.stringify(old)) + 256;
+      state.formatVersions ??= {};
+      state.formatVersions[index] = !state.formatVersions[index];
+      if (!--f.issues[old.issue]) delete f.issues[old.issue];
+      delete state.comparison;
+    } else {
+      if (index !== f.done) invalid();
+      storeEvidence('formats-' + f.done, report);
+      f.done++;
+    }
     if (report.issue) f.issues[report.issue] = (f.issues[report.issue] ?? 0) + 1;
     for (const row of report.entries ?? []) if (row.hash) {
       f.files++;
       f.bytes += row.size;
       f.types[row.type] = (f.types[row.type] ?? 0) + 1;
     }
-    f.done++;
     save();
+    if (replaced) unlinkSync(join(dir, replaced));
   }
   function globalHashes() {
     const path = join(dir, 'logical-hashes');
@@ -239,7 +269,7 @@ export function openMission(root, scope, limits) {
     save();
     for (let i = 0; i < previous.pages; i++) unlinkSync(join(dir, 'page-' + i));
     for (let i = 0; i < (previous.zip?.done ?? 0); i++) unlinkSync(join(dir, 'zip-' + i));
-    for (let i = 0; i < (previous.formats?.done ?? 0); i++) unlinkSync(join(dir, 'formats-' + i));
+    for (let i = 0; i < (previous.formats?.done ?? 0); i++) unlinkSync(join(dir, 'formats-' + i + (previous.formatVersions?.[i] ? '-new' : '')));
     for (const name of ['matches', 'logical-hashes']) if (existsSync(join(dir, name))) unlinkSync(join(dir, name));
     clearHashes();
   }
@@ -300,7 +330,7 @@ export function openMission(root, scope, limits) {
     state.nextGroup = index + 1;
     save();
   }
-  return { rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
+  return { reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
     get recheck() { return recheck; },
     checked() { recheck = false; },
     invalidate() {

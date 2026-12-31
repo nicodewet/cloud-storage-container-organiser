@@ -1,4 +1,5 @@
 // All AWS operations live here, including zero-key startup probes.
+import { setTimeout as delay } from 'node:timers/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Transform, pipeline } from 'node:stream';
 import { createHash } from 'node:crypto';
@@ -7,6 +8,19 @@ import { fromTemporaryCredentials } from '@aws-sdk/credential-providers';
 
 export class GuardrailError extends Error {
   constructor(code) { super(code); this.name = 'GuardrailError'; this.code = code; }
+}
+
+// Explicitly limit recovery to transport errors. Approval, quota, source,
+// checkpoint and audit failures must always reach the job controller.
+export function transientRead(error) {
+  if (error instanceof GuardrailError)
+    return ['aws_request_timeout', 'incomplete_download', 'aws_unavailable'].includes(error.code) ? error.code : null;
+  if (['TimeoutError', 'RequestTimeout', 'RequestTimeoutException'].includes(error?.name) ||
+      error?.code === 'ETIMEDOUT') return 'aws_request_timeout';
+  if (['ECONNRESET', 'EPIPE', 'ERR_STREAM_PREMATURE_CLOSE', 'ENETUNREACH', 'EAI_AGAIN'].includes(error?.code))
+    return 'connection_interrupted';
+  if ([408, 429, 500, 502, 503, 504].includes(error?.$metadata?.httpStatusCode)) return 'aws_unavailable';
+  return null;
 }
 
 // Layer 1 (AWS): a session policy. AWS grants the INTERSECTION of this and the
@@ -86,6 +100,7 @@ export function listedObject(o) {
 
 export class ReadOnlyBucket {
   #download = new AsyncLocalStorage();
+  #attempts = new AsyncLocalStorage();
   #client; #web; #scope; #limits; #audit;
   usage = { s3Requests: 0, downloadedBytes: 0 };
 
@@ -135,6 +150,9 @@ export class ReadOnlyBucket {
     this.#client.config.requestHandler = {
       handle: async (request, options) => {
         const operation = assertAllowedRequest(request, scope);
+        const calls = this.#attempts.getStore();
+        // Cap SDK and application retries together, before charging or dispatch.
+        if (calls && ++calls.used > 3) throw new GuardrailError('aws_unavailable');
         if (probe && (operation !== 'ListObjectsV2' || String(request.query['max-keys']) !== '0' ||
             request.headers['x-amz-expected-bucket-owner'] !== scope.owner)) throw new GuardrailError('invalid_bucket_probe');
         let cap = 4 * 1024 * 1024;
@@ -170,7 +188,29 @@ export class ReadOnlyBucket {
       throw new GuardrailError('ambiguous_bucket_identity');
   }
 
+  async #retry(operation, signal, fn) {
+    if (!this.#web) return fn();
+    const calls = { used: 0 };
+    for (let attempt = 1; ; attempt++) {
+      signal.throwIfAborted();
+      try { return await this.#attempts.run(calls, fn); }
+      catch (error) {
+        signal.throwIfAborted();
+        const reason = transientRead(error);
+        // Include retries already made by the AWS SDK in the attempt count.
+        const used = Math.max(attempt, calls.used);
+        if (!reason || used >= 3) throw error;
+        this.#audit('aws_read_retry', { operation, reason, attempt: used + 1 });
+        this.#web.retry?.({ operation, reason, attempt: used + 1 });
+        await delay(250 * 2 ** (used - 1), undefined, { signal });
+      }
+    }
+  }
+
   async page(token, signal) {
+    return this.#retry('ListObjectsV2', signal, () => this.#page(token, signal));
+  }
+  async #page(token, signal) {
     return this.#client.send(new ListObjectsV2Command({
       Bucket: this.#scope.bucket, ExpectedBucketOwner: this.#scope.owner, Prefix: this.#scope.prefix, ContinuationToken: token, MaxKeys: 1000,
     }), { abortSignal: signal });
@@ -205,6 +245,9 @@ export class ReadOnlyBucket {
   }
 
   async range(object, start, length, signal) {
+    return this.#retry('GetObject', signal, () => this.#range(object, start, length, signal));
+  }
+  async #range(object, start, length, signal) {
     if (!object.etag || !Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length) ||
         length < 1 || length > 32 * 1024 * 1024 || start > object.size - length)
       throw new GuardrailError('invalid_archive_range');
@@ -232,6 +275,9 @@ export class ReadOnlyBucket {
 
   /** Streams an object through SHA-256. Only the digest leaves this method. */
   async sha256(object, signal, onBytes) {
+    return this.#retry('GetObject', signal, () => this.#sha256(object, signal, onBytes));
+  }
+  async #sha256(object, signal, onBytes) {
     // Reserve the full size up front, so a failed download still uses up budget.
     if ((!this.#web?.reserveDownload || this.usage.s3Requests >= this.#limits.maxS3Requests) &&
         this.usage.downloadedBytes + object.size > this.#limits.maxDownloadBytes) throw new GuardrailError('download_budget_exhausted');

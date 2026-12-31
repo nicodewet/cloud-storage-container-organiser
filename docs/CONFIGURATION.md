@@ -244,6 +244,32 @@ filenames. Empty directories have no comparable files. Each extra copy
 contributes its expanded size once. This estimate cannot predict the
 destination bill or justify discarding any file.
 
+### Read recovery
+
+Guided S3 listings and downloads allow up to three dispatches per read,
+including SDK retries. Web startup probes stay separate. A stalled stream
+can restart from the beginning of that object or selected range. The
+application backs off for 250 ms and 500 ms between its own attempts.
+Every dispatch reserves usage again and can require fresh approval.
+Pausing cancels retry waits. A failed listing cannot advance the scan.
+
+After exhausted read attempts, the global comparison records the failed
+candidate, continues with other files and marks coverage incomplete. The
+completed count includes reused hashes. Failed and remaining counts are
+separate. When remaining reaches zero, **Retry failed files** becomes
+available if any candidates failed. Source changes, declined approvals,
+quota limits and local checkpoint failures still stop the affected job.
+
+**Retry failed archives** is available for additional formats after their
+initial inspection. Only unresolved reports are selected. The app rereads
+those containers and any required ZIP ancestors, keeps successful reports
+and file hashes, and rebuilds global results on the next comparison.
+Earlier generic decoder errors cannot distinguish corruption from an
+unsupported feature. The updated reader checks RAR4 and RAR5 header and
+payload CRCs independently. Missing CRCs, encrypted or split archives,
+unsupported methods, encoding problems and integrity failures leave gaps.
+Repeating a read cannot repair a damaged source.
+
 ### Download approval
 
 The session view uses decimal GB (1 GB = 1,000,000,000 bytes). Initial

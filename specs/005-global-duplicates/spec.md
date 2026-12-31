@@ -18,6 +18,10 @@ compare logical files throughout a saved web investigation.
   No automatic retention, deletion or exclusion decision is permitted.
 - FR-004 Present progress, pause, explicit resume and durable evidence.
   Reuse valid hashes, invalidate on source change and respect cost decisions.
+- FR-005 Bound transient S3 read retries. Account for every dispatch.
+  Continue past individual exhausted downloads and expose completed,
+  remaining and failed counts near the action. Allow failed-only retries.
+  Never skip source, approval, budget, cancellation or checkpoint controls.
 
 ## Non-functional and security requirements
 
@@ -34,6 +38,9 @@ compare logical files throughout a saved web investigation.
   metadata differences, savings and missing evidence.
 - AC-003 Verify authenticated workflow order, pause, restart, cost controls,
   result display and invalidation using synthetic services.
+- AC-004 Simulate transient and persistent timeouts. Verify recovery,
+  failure counts, continuation, separate approval, interruption and
+  explicit retry without repeating verified reads.
 
 ## Out of scope
 

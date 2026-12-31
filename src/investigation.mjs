@@ -5,7 +5,7 @@ import { downloadApproval } from './download-approval.mjs';
 import { openAgent } from './agent.mjs';
 import { createTools } from './tools.mjs';
 import { costBudget } from './budget.mjs';
-import { GuardrailError, listedObject, ReadOnlyBucket } from './s3.mjs';
+import { transientRead, GuardrailError, listedObject, ReadOnlyBucket } from './s3.mjs';
 import { openProvider } from './provider.mjs';
 import { inspectAdditional, additional, checkDecoder } from './formats.mjs';
 import { verifyGlobal } from './global.mjs';
@@ -97,7 +97,7 @@ export function investigation({ scope, provider, model, key, source, limits, rat
   }
   const bucket = new ReadOnlyBucket(scope, limits, record, {
     credentials, transport, web: {
-      signal, reserve, reserveDownload, account, source, protect,
+      signal, reserve, reserveDownload, account, source, protect, retry: retry => emit({ retry }),
       checkTime() {
         if (now() >= deadline) stop('execution_time_limit');
         signal().throwIfAborted();
@@ -168,13 +168,14 @@ export function investigation({ scope, provider, model, key, source, limits, rat
         try {
           report = await inspectZip(root, read, signal(), sensitive);
         } catch (error) {
-          if (error?.$metadata?.httpStatusCode === 412) {
+          if ([404, 412].includes(error?.$metadata?.httpStatusCode)) {
             mission.invalidate();
             throw new GuardrailError('source_changed_rescan_required');
           }
-          if (error?.$metadata?.httpStatusCode !== 403) throw error;
+          const reason = transientRead(error) ?? (error?.$metadata?.httpStatusCode === 403 ? 'access_denied' : null);
+          if (!reason) throw error;
           report = { root: root.id, entries: [], summary: { files: 0, folders: 0, bytes: 0,
-            nested: 0, types: {}, issues: { access_denied: 1 } } };
+            nested: 0, types: {}, issues: { [reason]: 1 } } };
         }
         signal().throwIfAborted();
         audit('zip_inspected', { index, ...report.summary });
@@ -187,16 +188,18 @@ export function investigation({ scope, provider, model, key, source, limits, rat
   async function inspectFormats() {
     await checkDecoder(signal());
     const total = (mission.state.types?.archive?.count ?? 0) + (mission.state.zip?.issues?.unsupported_archive ?? 0);
+    const retry = mission.state.formats?.done === total;
     let ordinal = 0;
     for (const item of additional(mission)) {
       signal().throwIfAborted();
-      if (ordinal++ < (mission.state.formats?.done ?? 0)) continue;
+      const index = ordinal++;
+      if (index < (mission.state.formats?.done ?? 0) && (!retry || !mission.evidence('formats', index).issue)) continue;
       emit({ progress: 'Inspecting additional archive ' + ordinal + ' of ' + total });
       const read = (offset, n) => bucket.range(item.root.source, offset, n, signal());
       const report = await inspectAdditional(item, read, signal(), sensitive);
       signal().throwIfAborted();
       audit('archive_inspected', { ordinal, issue: report.issue, entries: report.entries?.length });
-      mission.recordFormat({ root: item.root.id, index: item.index, ...report });
+      mission.recordFormat({ root: item.root.id, index: item.index, ...report }, index);
       emit({ mission: mission.summary() });
       await new Promise(resolve => setImmediate(resolve));
     }
@@ -315,12 +318,14 @@ export function investigation({ scope, provider, model, key, source, limits, rat
       if (mission && action !== 'ask' && !assessing) {
         if (action === 'archives' || action === 'formats' || (scope.destination && action === 'verify')) {
           stage = action === 'verify' ? 'verification_interrupted' : 'archive_inspection_interrupted';
+          if (action === 'formats' || action === 'verify') mission.reopenComparison();
+          const suspended = mission.state.task;
           mission.state.task = action;
           mission.save();
           if (action === 'archives') await inspectArchives();
           else if (action === 'formats') await inspectFormats();
           else await verifyGlobal(mission, bucket, signal(), emit, audit);
-          mission.state.task = null;
+          mission.state.task = action === 'formats' && suspended === 'verify' ? 'verify' : null;
           mission.save();
           return;
         }
@@ -404,7 +409,7 @@ Current versions only. Listing is ${inventory.truncated ? 'partial; unlisted obj
         emit({ reply });
       }
     } catch (error) {
-      if (mission && error?.$metadata?.httpStatusCode === 412) {
+      if (mission && [404, 412].includes(error?.$metadata?.httpStatusCode)) {
         mission.invalidate();
         stop('source_changed_rescan_required');
       } else stop(error instanceof GuardrailError ? error.code : stage);

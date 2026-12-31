@@ -39,7 +39,7 @@ export async function fixture(t, { objects = names.map(name => ({ name, size: co
       return { response: { statusCode: 200, headers: {}, body: Readable.from([xml]) } };
     }
     if (sts && !req.headers.authorization.includes('TEMPACCESSKEY')) throw new Error();
-    await delay(wait, undefined, { signal: options?.abortSignal });
+    await delay(typeof wait === 'function' ? wait(req.path) : wait, undefined, { signal: options?.abortSignal });
     const listing = req.path === '/';
     const statusCode = listing ? 200 : retry ? 503 : req.path.includes('denied') ? 403 : 200;
     if (listing && listPage) return { response: { statusCode: 200, headers: {}, body: Readable.from([Buffer.from(listPage(req.query))]) } };
@@ -47,7 +47,7 @@ export async function fixture(t, { objects = names.map(name => ({ name, size: co
       '</Key><Size>' + size + '</Size><ETag>"same"</ETag></Contents>').join('');
     if (!listing && objectData && statusCode === 200) {
       const data = objectData(req.path);
-      if (!req.headers.range) return { response: { statusCode, headers: {}, body: Readable.from([data]) } };
+      if (!req.headers.range) return { response: { statusCode, headers: {}, body: data instanceof Readable ? data : Readable.from([data]) } };
       const [start, end] = req.headers.range.slice(6).split('-').map(Number);
       if (req.headers['if-match'] !== '"same"' || end >= data.length) throw new Error('Invalid test range');
       const headers = { etag: '"same"', 'content-length': String(end - start + 1),

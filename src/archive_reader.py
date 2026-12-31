@@ -49,10 +49,97 @@ def require(ok, reason='malformed_archive'):
         raise Issue(reason)
 
 
-def check(handle, status):
-    if status < 0:
-        text = (error(handle) or b'').lower()
-        raise Issue('encrypted' if b'encrypt' in text or b'passphrase' in text else 'archive_integrity_or_format')
+def check(handle, status, stage):
+    if status >= 0:
+        return
+    # Native messages can contain personal paths. Map to fixed categories only.
+    text = (error(handle) or b'').lower()
+    reasons = (
+        ('encrypted', (b'encrypt', b'passphrase', b'password')),
+        ('unsupported_solid_archive', (b'solid',)),
+        ('missing_archive_volume', (b'multivolume', b'multi-volume', b'next volume', b'split file')),
+        ('archive_checksum_failed', (b'crc', b'checksum')),
+        ('archive_truncated', (b'truncat', b'premature', b'unexpected end', b'short read')),
+        ('archive_name_encoding', (b'charset', b'convert', b'encoding', b'utf-8')),
+        ('unsupported_compression', (b'compression method', b'unsupported', b'not supported')),
+    )
+    for code, patterns in reasons:
+        if any(pattern in text for pattern in patterns):
+            raise Issue(code)
+    raise Issue('archive_' + stage + '_failed')
+
+
+def rar_checksums(data, fmt):
+    """Read header CRCs and declared file CRCs independently of the decoder."""
+    raw = memoryview(data)
+    pos = 8 if fmt == 'rar5' else 7
+    files = []
+    blocks = 0
+
+    def value(n):
+        nonlocal pos
+        require(pos + n <= end, 'archive_truncated')
+        v = int.from_bytes(raw[pos:pos+n], 'little')
+        pos += n
+        return v
+
+    def vint():
+        result = 0
+        for shift in range(0, 70, 7):
+            b = value(1)
+            result |= (b & 127) << shift
+            if b < 128:
+                return result
+        raise Issue('malformed_archive')
+
+    while pos < len(data):
+        blocks += 1
+        require(blocks <= 20000, 'directory_limit')
+        start = pos
+        end = len(data)
+        if fmt == 'rar':
+            checksum = value(2)
+            kind, flags, length = value(1), value(2), value(2)
+            end = start + length
+            require(length >= 7 and end <= len(data), 'archive_truncated')
+            require(zlib.crc32(raw[start+2:end]) & 65535 == checksum, 'archive_checksum_failed')
+            packed = value(4) if flags & 0x8000 or kind == 0x74 else 0
+            if kind == 0x74:
+                require(not flags & 3, 'missing_archive_volume')
+                require(not flags & 4, 'encrypted')
+                value(4)  # unpacked size
+                value(1)  # host
+                files.append(value(4))
+                if flags & 0x100:
+                    pos = start + 32
+                    packed += value(4) << 32
+        else:
+            checksum = value(4)
+            length = vint()
+            end = pos + length
+            require(end <= len(data), 'archive_truncated')
+            require(zlib.crc32(raw[start+4:end]) == checksum, 'archive_checksum_failed')
+            kind, flags = vint(), vint()
+            if flags & 1:
+                vint()  # optional extra area size
+            packed = vint() if flags & 2 else 0
+            if kind == 4:
+                raise Issue('encrypted')
+            if kind == 1:
+                require(not vint() & 1, 'missing_archive_volume')
+            if kind == 2:
+                require(not flags & 24, 'missing_archive_volume')
+                file_flags = vint()
+                vint()  # unpacked size
+                vint()  # attributes
+                if file_flags & 2:
+                    value(4)
+                files.append(value(4) if file_flags & 4 else None)
+        pos = end + packed
+        require(pos <= len(data), 'archive_truncated')
+        if kind == (5 if fmt == 'rar5' else 0x7b):
+            break
+    return files
 
 
 def record(path, parent, size, modified):
@@ -93,6 +180,12 @@ def visit(data, parent, depth, path):
         return
 
     if data.startswith(b'Rar!\x1a\x07'):
+        require(len(data) >= 8, 'archive_truncated')
+        require(data[6:7] == b'\x00' or data[6:8] == b'\x01\x00', 'unsupported_rar_version')
+        if data[6] == 0 and len(data) >= 14 and data[9] == 0x73:
+            flags = int.from_bytes(data[10:12], 'little')
+            require(not flags & 0x80, 'encrypted')
+            require(not flags & 1, 'missing_archive_volume')
         fmt = 'rar5' if data[6:7] == b'\x01' else 'rar'
     elif data.startswith(b'7z\xbc\xaf\x27\x1c'):
         fmt = '7zip'
@@ -102,18 +195,25 @@ def visit(data, parent, depth, path):
         fmt = 'tar'
     else:
         raise Issue('unsupported_archive')
+    checksums = rar_checksums(data, fmt) if fmt in ('rar', 'rar5') else None
+    ordinal = 0
     handle = new()
     require(handle, 'decoder_unavailable')
     try:
-        check(handle, function('read_support_format_' + fmt, integer, ptr)(handle))
-        check(handle, open_memory(handle, data, len(data)))
+        check(handle, function('read_support_format_' + fmt, integer, ptr)(handle), 'reader')
+        check(handle, open_memory(handle, data, len(data)), 'open')
         entry = ptr()
         block = c.create_string_buffer(65536)
         while True:
             status = next_header(handle, c.byref(entry))
             if status == 1:
                 break
-            check(handle, status)
+            check(handle, status, 'header')
+            expected = None
+            if checksums is not None:
+                require(ordinal < len(checksums), 'archive_header_failed')
+                expected = checksums[ordinal]
+                ordinal += 1
             require(not encrypted(entry), 'encrypted')
             require(hardlink(entry) is None and symlink(entry) is None, 'special_entry')
             name = (name_of(entry) or b'').decode()
@@ -132,15 +232,20 @@ def visit(data, parent, depth, path):
             payload = bytearray()
             while True:
                 n = read(handle, block, len(block))
-                check(handle, n)
+                check(handle, n, 'payload')
                 if not n:
                     break
                 require(len(payload) + n <= size, 'invalid_size')
                 payload.extend(block.raw[:n])
             require(len(payload) == size, 'invalid_size')
+            if checksums is not None:
+                require(expected is not None, 'archive_checksum_unavailable')
+                require(zlib.crc32(payload) == expected, 'archive_checksum_failed')
             cap -= size
             remaining -= size
             file(name, bytes(payload), parent, depth, index)
+        if checksums is not None:
+            require(ordinal == len(checksums), 'archive_header_failed')
     finally:
         free(handle)
 

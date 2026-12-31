@@ -28,7 +28,31 @@ function tick() {
   }
   $('#timing').textContent = duration((now - check.started) / 1000) + ' elapsed · ' + estimate;
 }
+function showCounts(counts) {
+  const row = $('#comparisonCounts');
+  row.hidden = !counts;
+  if (counts) row.textContent = number(counts.total) + ' candidates · ' + number(counts.completed) +
+    ' completed · ' + number(counts.remaining) + ' remaining · ' + number(counts.failed) + ' failed';
+}
+function archiveIssue(reason) {
+  return ({
+    archive_integrity_or_format: 'The earlier reader did not record the exact cause. Retry for a more specific diagnosis.',
+    archive_checksum_unavailable: 'The reader could not independently verify the archive checksum.',
+    archive_checksum_failed: 'The archive checksum did not match.',
+    archive_truncated: 'The archive ended before all expected data was read.',
+    unsupported_solid_archive: 'The reader cannot decode this solid archive.',
+    missing_archive_volume: 'This archive requires additional volumes.',
+    archive_name_encoding: 'The reader cannot decode an entry name safely.',
+    unsupported_compression: 'The archive uses an unsupported compression method.',
+    archive_open_failed: 'The reader could not open the archive.',
+    archive_header_failed: 'The reader could not read an archive header.',
+    archive_payload_failed: 'The reader could not decode an entry.',
+    encrypted: 'The archive is encrypted.',
+    aws_request_timeout: 'The S3 read timed out after retries.',
+  })[reason] ?? reason.replaceAll('_', ' ');
+}
 function showVerification(v) {
+  if (v.counts) showCounts(v.counts);
   const meter = $('#meter');
   check.updated = performance.now();
   if (check.batch?.start !== v.start) check.since = check.updated;
@@ -97,7 +121,13 @@ function showInventory(m) {
   showGlobal(m);
   const f = m.formats;
   const extra = (m.types?.archive?.count ?? 0) + (m.zip?.issues?.unsupported_archive ?? 0);
-  $('#formats').hidden = m.next !== 'formats';
+  const failedArchives = Object.entries(f?.issues ?? {});
+  const canRetry = failedArchives.length > 0 && ['verify', 'blocked'].includes(m.next);
+  $('#archiveGap').hidden = !canRetry;
+  if (canRetry) $('#archiveGap').textContent = 'Unresolved archives · ' +
+    failedArchives.map(([reason,n]) => number(n) + ' × ' + archiveIssue(reason)).join(' · ') +
+    ' Retrying reads only failed archives and may incur AWS charges. Saved hashes are kept.';
+  $('#formats').hidden = m.next !== 'formats' && !canRetry;
   $('#formats').dataset.done = f?.done ?? 0;
   if (check?.formats && extra) {
     check.completed = (f?.done ?? 0) - check.initial;
@@ -106,7 +136,7 @@ function showInventory(m) {
     $('#meter').value = f?.done ?? 0;
     $('#volumeRead').textContent = number(f?.files ?? 0) + ' files read so far';
   }
-  $('#formats').textContent = f || m.task === 'formats' ? 'Resume archive inspection' : 'Inspect remaining archives';
+  $('#formats').textContent = canRetry ? 'Retry failed archives' : f || m.task === 'formats' ? 'Resume archive inspection' : 'Inspect remaining archives';
   $('#extraResults').hidden = !f;
   if (f) $('#extraCounts').textContent = number(f.done) + ' of ' + number(extra) + ' checked · ' +
     number(f.files) + ' files · ' + gb(f.bytes) + ' expanded. ' +
@@ -198,9 +228,10 @@ function showMission(m) {
     $('#interpretation').hidden = !m.assessment;
     $('#assessment').textContent = m.assessment ?? '';
 
-    if (!$('.actions').closest('#guide')) $('#guide').append($('.actions'), $('#verification'), $('#jobNotice'));
+    if (!$('.actions').closest('#guide')) $('#guide').append($('.actions'), $('#verification'), $('#comparisonCounts'), $('#archiveGap'), $('#jobNotice'));
   }
   showInventory(m);
+  showCounts(m.comparison);
   $('#inventory').textContent = (m.complete ? 'Listed ' : 'Saved so far · ') + number(m.count) +
     ' objects · ' + gb(m.bytes) + ' · ' + number(m.pages) + ' pages';
   $('#snapshot').textContent = m.pages ? 'Scan started ' + new Date(m.started).toLocaleString() +
@@ -217,8 +248,8 @@ function showMission(m) {
   $('#scan').textContent = m.pages ? 'Resume scan' : 'Start scan';
   $('#rescan').hidden = !m.pages;
   $('#rescan').classList.toggle('required', Boolean(m.stale));
-  $('#verify').hidden = m.destination ? m.next !== 'verify' : !m.complete || m.offset === m.pages;
-  $('#verify').textContent = m.destination ? (m.task === 'verify' ? 'Resume global comparison' : 'Find duplicates across all files') : m.offset || m.nextGroup || m.task === 'verify' ? 'Resume whole-object comparison' : 'Compare whole objects';
+  $('#verify').hidden = m.destination ? m.next !== 'verify' && !m.global?.unknown : !m.complete || m.offset === m.pages;
+  $('#verify').textContent = m.global?.unknown ? 'Retry failed files' : m.destination ? (m.task === 'verify' || m.comparison ? 'Resume global comparison' : 'Find duplicates across all files') : m.offset || m.nextGroup || m.task === 'verify' ? 'Resume whole-object comparison' : 'Compare whole objects';
 }
 
 function showUsage(u = {}) {
@@ -400,16 +431,24 @@ function providerWarning(reason) {
   }
 }
 
-function display({ verification, readiness, batch, mission, approval, progress, warning, reason, evidence, reply, usage }) {
+function display({ counts, retry, verification, readiness, batch, mission, approval, progress, warning, reason, evidence, reply, usage }) {
   if (readiness) showReadiness(readiness);
+  if (counts) showCounts(counts);
+  if (retry) {
+    const text = (retry.reason === 'aws_request_timeout' ? 'S3 timed out' : 'S3 read interrupted') +
+      ' · Retrying automatically · Attempt ' + retry.attempt + ' of 3';
+    if (check) $('#activity').textContent = text;
+    else status(text);
+  }
   if (check && verification) showVerification(verification);
   if (progress && !check) status(progress);
   if (progress && check && !check.batch) $('#activity').textContent = progress;
   if (warning) {
-    if (check?.formats || check?.verify) {
+    if (check?.formats || check?.verify || (check && reason === 'aws_request_timeout')) {
       const notice = $('#jobNotice');
       notice.hidden = false;
       notice.textContent = ({
+        aws_request_timeout: 'S3 did not respond after retries. Completed work is saved. Resume when the connection is stable.',
         archive_decoder_unavailable: 'Archive inspection needs Python 3.9+ and libarchive. Check the local installation before retrying.',
         archive_decoder_failed_or_limit: 'The archive decoder stopped. Check the local decoder and archive limits before retrying. Another read may incur charges.',
         paused: 'Paused. Completed checks are saved. Resume when ready.',
@@ -436,7 +475,7 @@ function display({ verification, readiness, batch, mission, approval, progress, 
         (readiness ? '\nResolve the issue and retry API access above.' : '\nOnce resolved, select New conversation and ask again.'));
     } else if (reason === 'paused' || reason === 'cancelled') {
       message(reason === 'paused' ? 'Paused' : 'Cancelled', 'Completed checkpoints are saved. Interrupted work remains incomplete.');
-    } else message('Unknown or incomplete', warning);
+    } else if (reason !== 'aws_request_timeout' || !check) message('Unknown or incomplete', warning);
   }
   if (evidence) message(evidence.label + ' · ' + evidence.tool, JSON.stringify(evidence.result, null, 2), 'pre');
   if (reply) message('Agent interpretation · check against tool evidence', reply);

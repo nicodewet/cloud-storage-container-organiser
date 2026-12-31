@@ -160,11 +160,12 @@ export async function startWeb(options) {
       }
       const { question } = input;
       const work = mission && ['/scan', '/archives', '/formats', '/verify', '/rescan', '/assess'].includes(req.url);
-      if (req.url === '/formats' && (!mission || step() !== 'formats')) return deny(409);
+      if (req.url === '/formats' && (!mission || (step() !== 'formats' &&
+          !(['verify', 'blocked'].includes(step()) && Object.keys(mission.state.formats?.issues ?? {}).length)))) return deny(409);
       if (req.url === '/archives' && (!mission || step() !== 'archives')) return deny(409);
       if (req.url === '/assess' && (warning || step() !== 'assess')) return deny(409);
       if (scope.destination && ((req.url === '/ask' && !mission.state.assessment) ||
-          (req.url === '/verify' && step() !== 'verify') || (req.url === '/scan' && step() !== 'scan'))) return deny(409);
+          (req.url === '/verify' && step() !== 'verify' && !(step() === 'blocked' && mission.state.global?.unknown)) || (req.url === '/scan' && step() !== 'scan'))) return deny(409);
       if (!chat || input.revision !== revision) return deny(400);
       if (work ? Object.keys(input).length !== 1 :
           warning || req.url !== '/ask' || Object.keys(input).length !== 2 ||

@@ -121,6 +121,13 @@ It neither creates filesystem entries nor invokes external extractors.
 A private report retains entry order, parent references, paths, timestamps,
 sizes and SHA-256 digests. Failed containers retain a fixed issue code.
 
+The RAR reader verifies header and file CRCs independently before accepting
+the native decoder's output. Only fixed diagnostic categories leave the
+helper. A retry replaces each failed additional report using an alternate
+file and an atomic checkpoint pointer. Successful reports are skipped.
+Reopening comparison clears the derived match summary while retaining
+the source-bound hash journal.
+
 The [global verifier](../src/global.mjs) reads every saved page and joins
 ordered reports to root identities. It uses expanded file size to rule out
 impossible matches, including across analysis batch boundaries. Same-size
@@ -145,6 +152,11 @@ disconnect or cancellation interrupts active requests. Resume is explicit.
 [Spending reservations](../src/budget.mjs) use integer billionths of a USD
 and persist before dispatch, independently of turn and temporary chat limits.
 Listing and model requests use the same one-use decision channel as downloads.
+Each logical S3 read has a private attempt counter shared with SDK retries.
+The transport checks it before reserving costs. Transient read errors can
+retry with cancellable backoff. Global verification persists candidate
+counts and records exhausted file reads as unresolved. Listing failure,
+approval denial, invalid source and checkpoint failure stop affected work.
 AWS idle timers refresh as data arrives so a large active download can continue.
 The model adapter applies a separate total request deadline.
 

@@ -6,17 +6,21 @@ is complete for the specified local investigation scope.
 
 ## [SPEC-004](004-archive-formats/spec.md) and [SPEC-005](005-global-duplicates/spec.md)
 
-Implemented in the guided web workflow. All 103 backend tests and the
+Implemented in the guided web workflow. All 109 backend tests and the
 separate Firefox test passed using synthetic services. No live model,
 S3 archive or migration operation was used for these checks.
 
 - SPEC-004 AC-001 and AC-002 · [Format tests](../test/formats.test.mjs)
   exercise stored RAR4, 7z, TAR, gzip, TAR.GZ, nesting, packaged files,
-  links, traversal, damaged data and expansion limits. RAR5 support is
-  delegated to the installed library and has no separate fixture.
+  links, traversal, damaged data and expansion limits.
 - SPEC-004 AC-003 · An existing ZIP report led to a nested RAR inspection.
   A subsequent restart reused its hashes. [Firefox](../test/browser.mjs)
   exercised the additional inspection action and results.
+- SPEC-004 AC-004 · The native reader accepted a damaged synthetic RAR4
+  member during testing. Independent CRC checks now reject damaged RAR4
+  and RAR5 payloads. Tests verify additional archive retries skip successful
+  reports, persist replacement evidence and reopen comparison. The cause of
+  a prior generic decoder failure cannot be recovered from its report alone.
 - SPEC-005 AC-001 and AC-002 · The same tests compare a nested RAR member,
   a compressed ZIP member and a standalone file across pages. They reject
   a different payload of equal length and a damaged ZIP member. They
@@ -25,6 +29,10 @@ S3 archive or migration operation was used for these checks.
 - SPEC-005 AC-003 · Tests exercise approval before dispatch, pause, reuse
   of prior standalone hashes, restart, source invalidation and rescan.
   Firefox checks progress beside the global action and matching sets.
+- SPEC-005 AC-004 · The recovery tests cover transient and persistent
+  inactivity, midstream restart, approval denial, pause during backoff,
+  continued comparison and retry of failed candidates after restart.
+  Firefox verifies the completed, remaining and failed counters.
 
 See [reader and verification limits](../docs/CONFIGURATION.md#additional-archive-formats).
 Deployment was tested on macOS. Unreadable formats, unsupported variants

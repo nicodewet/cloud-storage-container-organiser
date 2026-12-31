@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { Readable } from 'node:stream';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
@@ -209,4 +210,141 @@ test('paused whole-object hashes are reused only for the matching standalone sou
     assert.deepEqual(reads,['new']);
     assert.equal(m.state.global.sets,1);
   } finally { m.close(); }
+});
+
+test('S3 idle timeout retries and exhaustion leave later candidates verifiable and failed files retryable', {timeout:30000}, async t => {
+  let slow = 0, flaky = 0;
+  const options = { ...settings(t), objects: ['slow','flaky','ok'].map(name => ({ name, size: 9 })),
+    budgets: { requestMs: 100 }, objectData: () => Buffer.from('synthetic'),
+    wait: path => path.endsWith('slow') && ++slow <= 3 || path.endsWith('flaky') && ++flaky === 1 ? 500 : 0 };
+  const f = await fixture(t, options);
+  const { revision } = await f.reset();
+  for (const path of ['/scan','/assess']) await run(f,revision,path);
+  const raw = await (await f.post('/verify',{ revision })).text();
+  const events = raw.trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(events.filter(e => e.retry).map(e => e.retry.attempt), [2,3,2]);
+  assert.ok(events.some(e => e.counts?.failed === 1 && e.counts.remaining === 2));
+  const result = events.at(-2).mission;
+  assert.deepEqual(result.comparison, { total:3, completed:2, failed:1, remaining:0 });
+  assert.equal(result.global.issues.aws_request_timeout,1);
+  assert.equal(result.global.incomplete,true);
+  assert.equal(result.global.sets,1);
+  assert.equal(result.spend.downloads,54);
+  assert.equal(slow,3);
+  assert.equal(flaky,2);
+  await f.shutdown();
+  const g = await fixture(t,options);
+  const login = await g.reset();
+  assert.deepEqual(login.mission.comparison,result.comparison);
+  const fixed = await run(g,login.revision,'/verify');
+  assert.deepEqual(fixed.comparison, { total:3, completed:3, remaining:0, failed:0 });
+  assert.equal(fixed.global.copies,2);
+  assert.equal(fixed.global.incomplete,false);
+  assert.equal(flaky,2);
+  assert.equal(slow,4);
+  assert.equal((await g.post('/verify',{revision:login.revision})).status,409);
+});
+
+test('an automatic retry pays for each attempt and cannot bypass a declined download approval', {timeout:30000}, async t => {
+  const f = await fixture(t, { ...settings(t), objects: ['one','two'].map(name => ({name,size:9})),
+    budgets: {requestMs:100,maxDownloadBytes:9}, wait: path => path.endsWith('one') ? 500 : 0 });
+  const {revision} = await f.reset();
+  for (const path of ['/scan','/assess']) await run(f,revision,path);
+  const response = await f.post('/verify',{revision});
+  let raw = '', partial = '';
+  for await (const text of response.body.pipeThrough(new TextDecoderStream())) {
+    raw += text;
+    const lines = (partial + text).split('\n');
+    partial = lines.pop();
+    for (const line of lines) {
+      const {approval} = JSON.parse(line);
+      if (approval) await f.post('/download-decision',{revision,id:approval.id,allow:false});
+    }
+  }
+  assert.match(raw,/download_approval_declined/);
+  assert.equal(f.requests.filter(p=>p.endsWith('one')).length,1);
+  assert.equal(f.requests.filter(p=>p.endsWith('two')).length,0);
+  assert.equal((await f.reset()).mission.global,undefined);
+});
+
+test('only failed additional reports are retried and invalidate the dependent comparison', {timeout:30000}, async t => {
+  let unavailable = true;
+  const options = {...settings(t), objects: ['pass.rar','retry.rar'].map(name => ({ name, size: rar.length })),
+    objectData: () => rar, budgets:{requestMs:100}, wait: path => unavailable && path.endsWith('retry.rar') ? 500 : 0};
+  const f = await fixture(t,options);
+  const {revision} = await f.reset();
+  for (const path of ['/scan','/assess','/formats']) await run(f,revision,path);
+  const partial = await run(f,revision,'/verify');
+  assert.equal(partial.formats.issues.aws_request_timeout,1);
+  assert.equal(partial.global.incomplete,true);
+  unavailable = false;
+  const repaired = await run(f,revision,'/formats');
+  assert.equal(repaired.formats.files,2);
+  assert.deepEqual(repaired.formats.issues,{});
+  assert.equal(repaired.global,undefined);
+  assert.equal(repaired.next,'verify');
+  assert.equal(f.requests.filter(p=>p.endsWith('pass.rar')).length,1);
+  assert.equal(f.requests.filter(p=>p.endsWith('retry.rar')).length,4);
+  await f.shutdown();
+  const again = await fixture(t,options);
+  const done = await run(again,(await again.reset()).revision,'/verify');
+  assert.equal(done.global.sets,1);
+  assert.equal(done.global.incomplete,false);
+  assert.equal(again.requests.length,1);
+});
+
+test('RAR failures distinguish truncated, encrypted, multi-volume and checksum issues', async () => {
+  assert.equal((await decode(rar.subarray(0,7),'a.rar')).issue,'archive_truncated');
+  for (const [flag,reason] of [[128,'encrypted'],[1,'missing_archive_volume']]) {
+    const flagged = Buffer.from(rar);
+    flagged[10] |= flag;
+    assert.equal((await decode(flagged,'a.rar')).issue,reason);
+  }
+  const rar5 = Buffer.from('UmFyIRoHAQDFGjMyAwEAADkERCYYAgIJBAkAVwLEQQAAC3BpY3R1cmUuanBnc3ludGhldGljGbI6NQMFAAA=', 'base64');
+  assert.equal((await decode(rar5,'a.rar')).entries[0].hash, digest('synthetic'));
+  rar5[rar5.indexOf('synthetic')] ^= 1;
+  assert.equal((await decode(rar5,'a.rar')).issue,'archive_checksum_failed');
+  const damaged = Buffer.from(rar);
+  damaged[damaged.indexOf('synthetic')] ^= 1;
+  assert.equal((await decode(damaged,'a.rar')).issue,'archive_checksum_failed');
+});
+
+test('stalled payload restart hashes a fresh stream and counts each reservation', {timeout:30000}, async t => {
+  let reads = 0;
+  const f = await fixture(t,{...settings(t), objects:['first','second'].map(name => ({name,size:9})),
+    budgets:{requestMs:100}, objectData:() => {
+      if (++reads > 1) return Buffer.from('synthetic');
+      const stalled = new Readable({read() {}});
+      stalled.push(Buffer.from('partial'));
+      return stalled;
+    }});
+  const { revision } = await f.reset();
+  for (const path of ['/scan','/assess']) await run(f,revision,path);
+  const done = await run(f,revision,'/verify');
+  assert.equal(reads,3);
+  assert.equal(done.spend.downloads,27);
+  assert.equal(done.global.sets,1);
+  assert.equal(done.comparison.failed,0);
+});
+
+test('pause interrupts automatic backoff without dispatching a second read', {timeout:30000}, async t => {
+  const f = await fixture(t,{...settings(t), objects:['first','second'].map(name => ({name,size:9})),
+    budgets:{requestMs:100}, wait:path => path.endsWith('first') ? 1000 : 0});
+  const { revision } = await f.reset();
+  for (const path of ['/scan','/assess']) await run(f,revision,path);
+  const response = await f.post('/verify',{revision});
+  let raw = '',paused = false;
+  for await (const part of response.body.pipeThrough(new TextDecoderStream())) {
+    raw += part;
+    if (!paused && raw.includes('"retry"')) {
+      paused = true;
+      assert.equal((await f.post('/pause',{revision})).status,204);
+    }
+  }
+  assert.ok(paused);
+  assert.match(raw,/"reason":"paused"/);
+  assert.equal(f.requests.filter(p=>p.endsWith('first')).length,1);
+  const login = await f.reset();
+  assert.deepEqual(login.mission.comparison,{total:2,completed:0,failed:0,remaining:2});
+  assert.equal(login.mission.global,undefined);
 });

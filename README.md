@@ -91,6 +91,14 @@ speed can change the estimate. Pause jobs before closing the browser.
 Completed pages, archive reports and successful hashes survive restart.
 An interrupted file may incur another charge on resume.
 
+The comparison shows completed, remaining and failed candidate counts beside
+the action. Transient S3 reads retry automatically. If a file still fails,
+other candidates continue and the results show the gap. Choose **Retry
+failed files** to revisit unfinished comparisons. **Retry failed archives**
+rechecks unresolved additional containers such as RAR files. After that,
+run the comparison again to include recovered entries. Valid hashes are
+reused. [Retry costs and limits](docs/CONFIGURATION.md#read-recovery) apply.
+
 Use **Rescan** after source changes. Switching chat batches resets chat.
 
 Starting a job clears the chat. Inventory metadata and progress are sensitive

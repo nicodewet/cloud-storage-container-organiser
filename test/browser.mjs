@@ -139,6 +139,8 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   assert.ok(await page.$eval('#meter', el => el.value > 0 && el.value < el.max));
   await see('Planning is blocked');
   await see('2 verified matching sets');
+  await see('6 completed · 0 remaining · 0 failed');
+  assert.ok(await page.$('#guide #comparisonCounts'));
   await page.waitForSelector('#verification', { hidden: true });
 
   const large = await fixture(t, { budgets: { initialResponseBytes: 128 }, reply: 'Automatic reply' });

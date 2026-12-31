@@ -18,6 +18,10 @@ RAR sources and nested containers using bounded sequential processing.
   encrypted archives and limits as gaps. Never infer that a gap is empty.
 - FR-004 Save completed reports privately. Resume unfinished work on
   explicit action and invalidate reports when their source changes.
+- FR-005 Allow explicit retries of failed additional archive reports alone.
+  Preserve successful evidence. Invalidate derived comparisons and expose
+  fixed failure categories. Independently check available RAR header and
+  file CRCs. Leave unverifiable contents unresolved.
 
 ## Non-functional and security requirements
 
@@ -33,6 +37,8 @@ RAR sources and nested containers using bounded sequential processing.
 - AC-002 Reject malformed, unsafe, linked and over-limit input visibly.
 - AC-003 Verify restart, guided inspection of an existing nested candidate
   and downstream reuse without a duplicate S3 download.
+- AC-004 Check damaged RAR4 and RAR5 payloads, diagnostic categories,
+  failed-only retry, persistence and comparison after recovery.
 
 ## Out of scope
 

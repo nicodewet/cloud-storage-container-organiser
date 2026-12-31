@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { sources } from './formats.mjs';
 import { hashMember, openMember, ZipIssue } from './zip.mjs';
-import { GuardrailError } from './s3.mjs';
+import { GuardrailError, transientRead } from './s3.mjs';
 import { clean } from './analysis.mjs';
 
 const identity = ref => createHash('sha256').update(JSON.stringify(ref)).digest('hex');
@@ -162,6 +162,9 @@ export async function verifyGlobal(mission, bucket, signal, emit, audit) {
   const issues = { ...mission.state.zip?.issues };
   delete issues.unsupported_archive;
   for (const [k,n] of Object.entries(mission.state.formats?.issues ?? {})) issues[k] = (issues[k] ?? 0) + n;
+  const counts = { total: cached + pending.length, completed: cached, remaining: pending.length, failed: 0 };
+  mission.state.comparison = counts;
+  mission.save();
   const budget = { expanded: 0 };
   let previous;
   for (const [i, f] of pending.entries()) {
@@ -170,7 +173,7 @@ export async function verifyGlobal(mission, bucket, signal, emit, audit) {
       if (n && performance.now() - last < 500) return;
       last = performance.now();
       emit({ verification: { global: true, start: 1, files: pending.length, current: i + 1,
-        total, read: completed + n, hashed, cached } });
+        total, read: completed + n, hashed, cached, counts: { ...counts } } });
     };
     progress();
     audit('logical_candidate', { index: i, size: f.size });
@@ -187,15 +190,25 @@ export async function verifyGlobal(mission, bucket, signal, emit, audit) {
         const member = await openMember(f.report.entries, f.ref[1], read, signal, budget);
         f.hash = await hashMember(member, signal, progress);
       } else f.hash = await bucket.sha256(object, signal, progress);
-      signal.throwIfAborted();
-      mission.rememberLogical(f.key, f.hash);
-      hashed++;
     } catch (err) {
-      const reason = err instanceof ZipIssue ? err.message : err?.$metadata?.httpStatusCode === 403 ? 'access_denied' : null;
+      signal.throwIfAborted();
+      const reason = err instanceof ZipIssue ? err.message :
+        err?.$metadata?.httpStatusCode === 403 ? 'access_denied' : transientRead(err);
       if (!reason) throw err;
       issues[reason] = (issues[reason] ?? 0) + 1;
+      counts.failed++;
+      audit('logical_candidate_failed', { index: i, reason });
     }
+    signal.throwIfAborted();
+    if (f.hash) {
+      mission.rememberLogical(f.key, f.hash);
+      hashed++;
+      counts.completed++;
+    }
+    counts.remaining--;
     completed += f.size;
+    mission.save();
+    emit({ counts: { ...counts } });
     await yieldTurn();
   }
   signal.throwIfAborted();

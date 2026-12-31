@@ -2,14 +2,16 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { hint } from './inventory.mjs';
-import { GuardrailError } from './s3.mjs';
+import { GuardrailError, transientRead } from './s3.mjs';
 import { openMember, readEntry, ZipIssue } from './zip.mjs';
 
 const apple = '/Library/Developer/CommandLineTools/usr/bin/python3';
 const python = process.platform === 'darwin' && existsSync(apple) ? apple : '/usr/bin/python3';
 const helper = fileURLToPath(new URL('./archive_reader.py', import.meta.url));
 const maxInput = 32 * 1024 ** 2;
-const issues = new Set(['malformed_archive','encrypted','archive_integrity_or_format','directory_limit',
+const issues = new Set(['unsupported_solid_archive', 'missing_archive_volume', 'archive_checksum_failed',
+  'archive_checksum_unavailable', 'archive_truncated', 'archive_name_encoding', 'unsupported_compression', 'unsupported_rar_version',
+  'archive_open_failed', 'archive_header_failed', 'archive_payload_failed', 'archive_reader_failed', 'malformed_archive','encrypted','archive_integrity_or_format','directory_limit',
   'unsafe_path','depth_limit','archive_input_limit','expansion_limit','gzip_integrity_or_multiple_streams',
   'unsupported_archive','decoder_unavailable','possible_package','special_entry','invalid_size','archive_integrity_or_encoding']);
 
@@ -92,6 +94,7 @@ export async function inspectAdditional(item, read, signal, sensitive) {
     }
     return await decodeArchive(data, name, depth, signal, sensitive);
   } catch (err) {
+    if (transientRead(err)) return { issue: transientRead(err) };
     if (err instanceof ZipIssue) return { issue: err.message };
     if (err?.$metadata?.httpStatusCode === 403) return { issue: 'access_denied' };
     throw err;
