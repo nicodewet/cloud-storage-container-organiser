@@ -59,6 +59,8 @@ export function makePlan(mission, options = {}) {
     if (update.disposition !== undefined) {
       if (!['preserve','extract-preserve','exclude-duplicate','exclude-unnecessary','unresolved'].includes(update.disposition))
         throw new GuardrailError('invalid_plan_disposition');
+      if ((item.archived && update.disposition === 'preserve') || (!item.archived && update.disposition === 'extract-preserve'))
+        throw new GuardrailError('disposition_source_mismatch');
       if (update.disposition === 'exclude-duplicate' && (!state.global || !fileVerifiedDuplicate(mission, item.id)))
         throw new GuardrailError('duplicate_exclusion_unverified');
       if (update.disposition === 'exclude-unnecessary' && !fileClassifiedUnnecessary(mission, item.id))

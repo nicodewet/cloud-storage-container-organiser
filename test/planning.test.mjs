@@ -23,6 +23,15 @@ test('planning accounts for occurrences, blocks unsupported decisions and detect
   assert.ok(collision.blockers.some(x=>x.code==='destination_key_conflicts'));
   assert.equal((await f.post('/plan',{revision,updates:[{id:a.id,disposition:'exclude-duplicate'}]})).status,200);
   assert.equal((await f.post('/plan',{revision,updates:[{id:'f'.repeat(64),destinationPath:'x'}]})).status,400);
+  await f.post('/plan',{revision,updates:[{id:a.id,destinationPath:a.sourcePath},{id:b.id,destinationPath:b.sourcePath}]});
+  const manifestResponse=await f.post('/manifest',{revision});
+  assert.equal(manifestResponse.status,200,await manifestResponse.clone().text());
+  const manifest=await manifestResponse.json();
+  assert.equal(manifest.total,3);
+  assert.match(manifest.digest,/^[a-f0-9]{64}$/);
+  const repeat=await (await f.post('/manifest',{revision})).json();
+  assert.equal(repeat.digest,manifest.digest);
+  assert.equal((await f.post('/manifest-page',{revision,digest:'0'.repeat(64),page:0})).status,409);
   assert.equal(f.requests.length,3);
   assert.doesNotMatch(f.audit(),/photos\/a.jpg/);
 });

@@ -86,6 +86,17 @@ ListObjectsV2 does not supply a version ID or prove file integrity.
 A changed listing blocks reuse. Rescan resets evidence and keeps cumulative
 request and cost counters.
 
+### Planning and manifest proposals
+
+The [planning module](../src/planning.mjs) produces deterministic occurrence
+mappings from validated logical inventory and current comparison and
+classification evidence. The [manifest module](../src/manifest.mjs)
+canonicalizes a ready plan, computes a SHA-256 digest and stores a private
+versioned artifact through the mission checkpoint. Authenticated routes can
+review bounded pages. Generation and review do not perform destination
+requests or authorize execution. Cost estimates are explicitly unavailable
+until pricing assumptions are configured.
+
 ### ZIP inspection
 
 The authenticated inspection job accepts only the session revision.

@@ -236,6 +236,23 @@ export function openMission(root, scope, limits) {
     state.planning = plan;
     save();
   }
+  function currentManifest(planDigest) {
+    const meta = state.manifest;
+    if (!meta || meta.planDigest !== planDigest) return null;
+    const manifest = read('manifest-' + meta.version);
+    if (manifest.digest !== meta.digest || createHash('sha256').update(manifest.canonical).digest('hex') !== meta.digest) invalid();
+    return manifest;
+  }
+  function saveManifest(manifest, planDigest) {
+    if (failed || state.stale || !state.complete || !manifest || typeof manifest.digest !== 'string') invalid();
+    if (state.manifest?.digest === manifest.digest && state.manifest.planDigest === planDigest) return state.manifest;
+    const version = (state.manifest?.version ?? 0) + 1;
+    const data = { ...manifest, version };
+    storeEvidence('manifest-' + version, data);
+    state.manifest = { digest:manifest.digest,version,planDigest };
+    save();
+    return state.manifest;
+  }
   function finishClassification(report) {
     const previous = state.classificationSlot;
     const slot = previous === 1 ? 0 : 1;
@@ -386,7 +403,7 @@ export function openMission(root, scope, limits) {
     state.nextGroup = index + 1;
     save();
   }
-  return { classificationRows, globalReport, planningRecord, savePlanning, finishClassification, reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
+  return { classificationRows, globalReport, planningRecord, savePlanning, currentManifest, saveManifest, finishClassification, reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
     get recheck() { return recheck; },
     checked() { recheck = false; },
     invalidate() {

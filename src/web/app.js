@@ -1,6 +1,7 @@
 const $ = selector => document.querySelector(selector);
 let code, revision, provider, stopped = false;
 let explorePage = 0;
+let manifestPageNumber = 0, currentManifestDigest;
 const status = message => $('#status').textContent = message;
 let check;
 function duration(seconds) {
@@ -122,6 +123,7 @@ $('#buildPlan').addEventListener('click', async () => {
   try {
     const result = await (await request('/plan', {revision, updates:[]})).json();
     $('#planningStatus').textContent = `${result.totals.occurrences} occurrences accounted for · ${result.totals.preserve} retained · ${result.totals.excluded} excluded · ${gb(result.totals.destinationBytes)} estimated expanded destination size · ${result.ready ? 'Ready for manifest specification' : 'Planning blocked'}`;
+    $('#createManifest').hidden = !result.ready;
     $('#planningBlockers').replaceChildren();
     for (const blocker of result.blockers) { const li = document.createElement('li'); li.textContent = blocker.code.replaceAll('_',' '); $('#planningBlockers').append(li); }
     $('#planningItems').replaceChildren();
@@ -135,6 +137,24 @@ $('#buildPlan').addEventListener('click', async () => {
     }
     $('#savePlan').hidden = false;
   } catch { $('#planningStatus').textContent = 'Planning evidence is unavailable or stale. Complete the required investigation steps and retry.'; }
+});
+$('#createManifest').addEventListener('click', async () => {
+  try {
+    const response = await request('/manifest',{revision});
+    if (!response.ok) throw new Error();
+    const result=await response.json();
+    currentManifestDigest=result.digest; manifestPageNumber=0;
+    $('#manifestStatus').textContent=`Manifest v${result.schemaVersion} · ${result.total} occurrences · SHA-256 ${result.digest} · ${gb(result.totals.destinationExpandedBytes)} expanded destination estimate · cost estimate unavailable`;
+    $('#manifestItems').replaceChildren();
+    for(const item of result.items){const li=document.createElement('li');li.textContent=`${item.originalPath} → ${item.destinationKey ?? item.operation} · ${item.operation}`;$('#manifestItems').append(li);}
+    $('#manifestMore').hidden=!result.more;
+  } catch { $('#manifestStatus').textContent='Manifest generation is blocked by an incomplete or changed plan.'; }
+});
+$('#manifestMore').addEventListener('click',async()=>{
+  try {const result=await (await request('/manifest-page',{revision,digest:currentManifestDigest,page:++manifestPageNumber})).json();
+    for(const item of result.items){const li=document.createElement('li');li.textContent=`${item.originalPath} → ${item.destinationKey ?? item.operation} · ${item.operation}`;$('#manifestItems').append(li);}
+    $('#manifestMore').hidden=!result.more;
+  } catch {$('#manifestStatus').textContent='Manifest changed or review evidence is unavailable. Regenerate the manifest.';$('#manifestMore').hidden=true;}
 });
 $('#savePlan').addEventListener('click', async () => {
   const updates = Array.from(document.querySelectorAll('.planPath')).map(path => ({id:path.dataset.id,destinationPath:path.value,

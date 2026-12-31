@@ -67,6 +67,27 @@ restart/invalidation and hostile-model tests, or complete SPEC-013 workflow
 integration. No acceptance criteria should be marked complete from this
 increment alone.
 
+## [SPEC-009](009-deterministic-migration-manifest/spec.md) · Deterministic migration manifest
+
+An initial deterministic manifest path is implemented behind an authenticated
+backend gate. It requires a ready current plan, accounts for logical
+occurrences and listed roots, records dispositions and evidence, canonicalizes
+the proposal, computes a SHA-256 digest, persists a private version, and
+serves bounded review pages. Repeated generation reuses the matching digest.
+The manifest route does not call S3 or approve execution.
+
+Focused planning, manifest and explorer integration tests pass. Syntax checks
+and `git diff --check` pass. The Firefox runner is unavailable in this
+checkout because `puppeteer-core` is not installed.
+
+SPEC-009 remains **incomplete**. Full archive-entry gap accounting, complete
+source-object to logical-entry reconciliation, safe evidence references for
+all exclusion types, corrupted artifact and version invalidation tests,
+large manifest limits, SPEC-013 summary integration and browser review
+verification remain outstanding. Cost estimates are marked unavailable
+because no migration pricing assumptions are configured. No approval or
+destination operation is implemented.
+
 ## [SPEC-004](004-archive-formats/spec.md) and [SPEC-005](005-global-duplicates/spec.md)
 
 Implemented in the guided web workflow. All 109 backend tests and the
@@ -357,7 +378,7 @@ scripted local model. See [reproduction instructions](../docs/DEVELOPMENT.md#loc
 
 ## Approved roadmap
 
-Identifiers are stable. SPEC-001 through SPEC-008 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
+Identifiers are stable. SPEC-001 through SPEC-009 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
 
 | ID | Outcome | Depends on |
 | --- | --- | --- |
@@ -370,7 +391,7 @@ Identifiers are stable. SPEC-001 through SPEC-008 and SPEC-013 have feature spec
 | [SPEC-006](006-unnecessary-files/spec.md) | Configurable evidence-based unnecessary file classification across all logical files, with sidecar protection and uncertain cases for review | SPEC-002, SPEC-003 |
 | SPEC-007 | Search, filter and explore logical folders, archives, findings and unresolved evidence interactively | SPEC-001, SPEC-003, SPEC-005, SPEC-006 |
 | [SPEC-008](008-reorganisation-planning/spec.md) | Iteratively plan preservation, exclusions and collision-free organisation with the user. Estimate costs and compressed source versus expanded destination sizes | SPEC-007 |
-| SPEC-009 | Human- and machine-readable deterministic manifest accounting for every object, archive hierarchy, entry, mapping, exclusion and unresolved decision | SPEC-008 |
+| [SPEC-009](009-deterministic-migration-manifest/spec.md) | Human- and machine-readable deterministic manifest accounting for every object, archive hierarchy, entry, mapping, exclusion and unresolved decision | SPEC-008 |
 | SPEC-010 | Human review and explicit approval bound to immutable manifest digest, source scope and destination. Block conflicts and unresolved decisions, invalidate changed approvals | SPEC-009 |
 | SPEC-011 | Separately permissioned, deterministic execution into a distinct, pre-provisioned bucket. Recheck approval and source identity, copy or recursively extract approved files, preserve metadata where practical and prevent overwrites. Support progress, cancellation and idempotent recovery | SPEC-010, SPEC-003 and applicable format readers |
 | SPEC-012 | Verify integrity and reconcile every operation and exclusion against the manifest. Confirm verified retained equivalents, no archive containers and actual storage change. Report failures and block completion on unresolved archives or unmet checks | SPEC-009, SPEC-011 |

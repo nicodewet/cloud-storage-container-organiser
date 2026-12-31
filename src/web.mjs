@@ -1,6 +1,6 @@
 import { validRules, reviewPage } from './classification.mjs';
 import { createServer } from 'node:http';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -15,6 +15,7 @@ import { investigation } from './investigation.mjs';
 import { downloadRates } from './download-approval.mjs';
 import { explore, inspectOccurrence } from './explorer.mjs';
 import { makePlan } from './planning.mjs';
+import { generateManifest, manifestPage } from './manifest.mjs';
 
 const assets = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css']]
   .map(([path, file], i) => [path, { type: ['text/html', 'text/javascript', 'text/css'][i],
@@ -139,17 +140,45 @@ export async function startWeb(options) {
       }
       if (req.url === '/explore') {
         if (!chat || input.revision !== revision || !mission) return deny(409);
-        const result = explore(mission, Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'revision')));
-        return res.end(JSON.stringify(result));
+        try { return res.end(JSON.stringify(explore(mission, Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'revision'))))); }
+        catch { return deny(400); }
       }
       if (req.url === '/explore-detail') {
         if (!chat || input.revision !== revision || Object.keys(input).length !== 2) return deny(400);
-        return res.end(JSON.stringify(inspectOccurrence(mission, input.id)));
+        try { return res.end(JSON.stringify(inspectOccurrence(mission, input.id))); }
+        catch { return deny(400); }
       }
       if (req.url === '/plan') {
         if (!chat || input.revision !== revision || !mission || Object.keys(input).some(key => !['revision','updates'].includes(key))) return deny(409);
         try { return res.end(JSON.stringify(makePlan(mission, { updates: input.updates ?? [] }))); }
         catch { return deny(400); }
+      }
+      if (req.url === '/manifest') {
+        if (!chat || input.revision !== revision || !mission || Object.keys(input).length !== 1) return deny(409);
+        const plan = mission.planningRecord?.();
+        if (!plan) return res.writeHead(409, {'content-type':'application/json'}).end(JSON.stringify({blockers:[{code:'planning_record_missing'}]}));
+        if (!plan.ready) return res.writeHead(409, {'content-type':'application/json'}).end(JSON.stringify({blockers:plan.blockers}));
+        try {
+          const candidate = generateManifest(mission,scope,plan);
+          const planDigest = createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+          let stored = mission.currentManifest(planDigest);
+          if (!stored || stored.digest !== candidate.digest) {
+            const meta = mission.saveManifest(candidate,planDigest);
+            stored = mission.currentManifest(meta.planDigest);
+          }
+          return res.end(JSON.stringify(manifestPage(stored,0)));
+        } catch (error) {
+          audit('manifest_generation_blocked', { reason: typeof error?.code === 'string' && /^[a-z_]{1,80}$/.test(error.code) ? error.code : 'manifest_validation_failed' });
+          return res.writeHead(409, {'content-type':'application/json'}).end(JSON.stringify({blockers:[{code:typeof error?.code === 'string' && /^[a-z_]{1,80}$/.test(error.code) ? error.code : 'manifest_validation_failed'}]}));
+        }
+      }
+      if (req.url === '/manifest-page') {
+        if (!chat || input.revision !== revision || Object.keys(input).length !== 3 || typeof input.digest !== 'string') return deny(400);
+        const meta = mission?.state.manifest;
+        if (!meta || meta.digest !== input.digest) return deny(409);
+        const stored = mission.currentManifest(meta.planDigest);
+        if (!stored) return deny(409);
+        return res.end(JSON.stringify(manifestPage(stored,input.page)));
       }
       if (req.url === '/retry' && chat && warning && !retried && revision && input.revision === revision && Object.keys(input).length === 1) {
         retried = true;
