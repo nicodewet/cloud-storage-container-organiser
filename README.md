@@ -11,7 +11,8 @@ system-generated files.
 
 The current release investigates a source bucket. It cannot yet migrate
 files or verify a destination. Use the CLI for reports or the web UI for
-resumable scans, recursive archive inspection, global duplicate checks and interactive questions. The CLI and
+resumable scans, recursive archive inspection, global duplicate checks,
+file classification and interactive questions. The CLI and
 web application keep separate inventories.
 
 **AI assessment and web conversation require a working provider API key,
@@ -79,11 +80,19 @@ illustrative rates and cannot guarantee your bill.
    matching sets, examples, differences, unresolved checks and potential
    savings in uncompressed file size. Actual S3 storage can differ.
    No file is removed or selected for deletion.
+6. Select **Classify files** to check all known files using saved names,
+   sizes and archive paths. Open **Classification rules** to adjust the
+   checks. Use **Review uncertain files** for ambiguous findings and
+   **Show evidence** to inspect likely system files or protected metadata.
+   These are suggestions only. Sizes can overlap with duplicate savings.
+   Unreadable archives stay unresolved. You can leave them open without
+   choosing **Retry failed archives**. Planning is still blocked.
 
 If ZIP inspection was already completed, restart the web app and follow
 the next action. There is no need to repeat the scan for unchanged sources.
 The initial AI assessment predates archive inspection. Later questions can
-use aggregate findings. The archive and comparison jobs require no model.
+use aggregate findings. Archive inspection, comparison and classification
+require no model.
 
 Follow progress below the action buttons. The comparison estimates time
 from observed throughput. File sizes, skipped reads, approvals and network

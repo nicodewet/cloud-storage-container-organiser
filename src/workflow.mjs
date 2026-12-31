@@ -7,6 +7,8 @@ export function nextAction(state, downstream) {
   const extra = (state.types?.archive?.count ?? 0) + (state.zip?.issues?.unsupported_archive ?? 0);
   if ((state.formats?.done ?? 0) < extra) return 'formats';
   if (!state.global && (state.count !== undefined || state.offset < state.pages)) return 'verify';
+  if (state.global && !state.classification) return 'classify';
+  if (state.classification?.incomplete || state.classification?.totals.review.count) return 'blocked';
   if (state.global?.incomplete || state.skipped || !downstream) return 'blocked';
   const { manifest, approval, reconciliation } = downstream;
   if (!manifest?.digest || !manifest.scope || manifest.scope !== downstream.scope ||

@@ -213,12 +213,15 @@ function showMission(m) {
       assess: ['2 · Assess', 'Review the scan with AI', 'Start assessment to examine the saved inventory for risks and gaps. Selected names and metadata go to the provider. No file contents are downloaded.'],
       archives: ['3 · Investigate', 'Inspect ZIP contents', ''],
       formats: ['3 · Investigate', 'Inspect remaining archives', ''],
+      classify: ['5 · Classify', 'Classify files', 'Check ' + number(m.global?.files ?? 0) + ' known files for system caches and uncertain items. No AI, downloads or archive retries. ' +
+        (m.global?.incomplete ? 'Coverage remains incomplete. ' : '') + (m.recheck ? 'AWS listing charges may apply during validation.' : '')],
       verify: ['4 · Compare', 'Find duplicates across all files', ''],
       complete: ['Verified complete', 'No further action required', 'Integrity and accounting verified against the approved manifest ' + (m.reconciliation?.digest ?? '')],
       reconcile: ['Verify', 'Reconciliation required', 'Verify retained files and exclusions before completing the migration.'],
-      blocked: ['3 · Investigate', 'Planning is blocked', 'Review the duplicate results and any coverage gaps below. Classification is pending. No migration has run.'],
+      blocked: ['5 · Review', 'Planning is blocked', 'Review the findings below. Planning is not yet available. No files have been excluded or moved.'],
     };
     const [stage, title, reason] = stages[m.next] ?? stages.blocked;
+    showClassification(m);
     $('#stage').textContent = stage;
     $('#nextAction').textContent = title;
     $('#why').textContent = reason;
@@ -492,7 +495,7 @@ for (const action of ['pause', 'cancel']) {
     } catch { status('Operation already stopped or disconnected.'); }
   };
 }
-for (const action of ['scan', 'assess', 'archives', 'formats', 'verify', 'rescan']) {
+for (const action of ['scan', 'assess', 'archives', 'formats', 'verify', 'classify', 'rescan']) {
   $('#' + action).onclick = () => {
     if (action === 'rescan' && !confirm('Replace saved inventory and verification progress? Spending totals will be retained.')) return;
     run(action);
@@ -523,7 +526,8 @@ async function run(action, question) {
   $('#pause').disabled = $('#cancel').disabled = false;
   $('#cancel').textContent = action === 'ask' ? 'Cancel and end chat' : 'Cancel';
   try {
-    const response = await request('/' + action, { revision, question });
+    const rules = action === 'classify' ? Array.from(document.querySelectorAll('#rules input:checked'), el => el.value) : undefined;
+    const response = await request('/' + action, { revision, question, rules });
     if (question) message('You', question);
     else { $('article').replaceChildren(); $('#batch').hidden = true; }
     $('#question').value = '';
@@ -551,3 +555,60 @@ async function run(action, question) {
     else $('#guide').scrollIntoView({ block: 'nearest' });
   }
 };
+
+function showClassification(m) {
+  const result = m.classification;
+  $('#classify').hidden = $('#rules').hidden = Boolean(m.stale) || (m.next !== 'classify' && !result);
+  $('#classify').textContent = result ? 'Reclassify files' : 'Classify files';
+  for (const input of document.querySelectorAll('#rules input')) input.checked = !result || result.rules.includes(input.value);
+  $('#classification').hidden = !result;
+  $('#evidence').replaceChildren();
+  if (!result) return;
+  const labels = { review: 'Needs review', system: 'Likely system files', protected: 'Protected metadata', other: 'Other files' };
+  $('#coverage').textContent = (m.recheck ? 'Saved results awaiting source check. ' : '') +
+    (result.unresolvedRar ? 'Unresolved RAR archives · ' + number(result.unresolvedRar) + '. Contents unknown. ' : '') +
+    (result.incomplete ? 'Partial coverage. ' : '') + number(m.global.files) + ' known files checked. Logical sizes include duplicates. Nothing is excluded.';
+  $('#categories').replaceChildren();
+  for (const [key, label] of Object.entries(labels)) {
+    const { count, bytes, archived } = result.totals[key];
+    const row = document.createElement('p');
+    row.textContent = label + ' · ' + number(count) + ' (' + number(archived) + ' in archives) · ' + gb(bytes) + ' ';
+    if (key !== 'other' && count) {
+      const button = document.createElement('button');
+      button.textContent = key === 'review' ? 'Review uncertain files' : 'Show evidence';
+      button.onclick = () => showEvidence(key, label, 0);
+      row.append(button);
+    }
+    $('#categories').append(row);
+  }
+}
+
+async function showEvidence(category, label, page) {
+  const panel = $('#evidence');
+  busy(true);
+  try {
+    const response = await request('/classification-page', { revision, category, page });
+    const { items, more } = await response.json();
+    panel.textContent = label + ' · Page ' + number(page + 1);
+    const list = document.createElement('ol');
+    list.start = page * 20 + 1;
+    for (const item of items) {
+      const entry = document.createElement('li');
+      entry.textContent = item.path + (item.path.endsWith(item.name) ? '' : ' · ' + item.name) +
+        ' · ' + gb(item.size) + ' · ' + item.reason +
+        ' (Record ' + item.ref.filter(i => i !== null).map(i => i + 1).join('.') + ')';
+      list.append(entry);
+    }
+    panel.append(list);
+    for (const delta of [-1, 1]) {
+      if (delta < 0 ? !page : !more) continue;
+      const button = document.createElement('button');
+      button.textContent = delta < 0 ? 'Previous page' : 'Next page';
+      button.onclick = () => showEvidence(category, label, page + delta);
+      panel.append(button);
+    }
+    panel.scrollIntoView({ block: 'start' });
+  } catch {
+    panel.textContent = 'Could not load saved evidence. Reconnect and try again.';
+  } finally { busy(false); }
+}

@@ -270,6 +270,33 @@ payload CRCs independently. Missing CRCs, encrypted or split archives,
 unsupported methods, encoding problems and integrity failures leave gaps.
 Repeating a read cannot repair a damaged source.
 
+### File classification
+
+After global comparison the web UI offers four independent rules, all on
+by default. Select **Classify files** or **Reclassify files** to save the
+selected rules with a successful result. Disabling all four retains the
+metadata protection check.
+
+| Rule | Version 1 evidence |
+| --- | --- |
+| Finder cache | Exact basename `.DS_Store`, at least 6,148 bytes and size congruent to 4 modulo 512 |
+| Windows thumbnails | Exact basename `Thumbs.db`, at least 1,536 bytes and a multiple of 512 |
+| Temporary and backup | Name starting with `~$` or ending in .tmp, .temp, .bak or .swp, ignoring case |
+| Empty | Zero logical size |
+
+The cache tests are heuristics. Atypical cache sizes, temporary names and
+empty files require review. The first matching rule wins. Before these
+checks the classifier protects AppleDouble names, desktop.ini, .nomedia
+and recognised sidecar and metadata extensions, including .xmp, .aae,
+.json and .srt even before a backup suffix. Unmatched files are kept.
+A leading dot alone has no significance. The broader CLI and chat
+temporary-file hints cannot approve exclusions.
+
+The classification step reads no payloads and uses no model. After a
+restart the usual listing validation can incur AWS charges. The report
+must fit the 8 MiB checkpoint and configured inventory disk limits.
+A failed replacement leaves the prior saved report in effect.
+
 ### Download approval
 
 The session view uses decimal GB (1 GB = 1,000,000,000 bytes). Initial

@@ -18,7 +18,7 @@ function chain(entries, i) {
 
 // Ordinals bind back to the checksummed inventory and ordered entry reports.
 // Retain duplicate paths as separate occurrences, including within one ZIP.
-function inventory(mission) {
+export function logicalInventory(mission, onGap = () => {}) {
   const files = [];
   let ordinal = 0, format = 0, memory = 0;
   for (const { root, report } of sources(mission)) {
@@ -34,6 +34,7 @@ function inventory(mission) {
     function includeExtra(index, parts) {
       const result = mission.evidence('formats', format++);
       if (result.root !== root.id || result.index !== index) throw new GuardrailError('invalid_checkpoint');
+      if (result.issue) onGap(parts, result.issue);
       for (const [i, item] of (result.entries ?? []).entries()) {
         if (item.hash) add([...parts, ...chain(result.entries, i)], item.size, index, i, item.hash, item.modified);
       }
@@ -143,7 +144,7 @@ export function compare(files, issues = {}) {
 }
 
 export async function verifyGlobal(mission, bucket, signal, emit, audit) {
-  const files = inventory(mission);
+  const files = logicalInventory(mission);
   const saved = mission.globalHashes();
   const previousObjects = mission.rememberedObjects();
   const sizes = new Map();

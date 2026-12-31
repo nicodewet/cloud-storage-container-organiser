@@ -26,7 +26,7 @@ test('guided scan, assessment, follow-up and rescan enforce real dependencies', 
   const f = await fixture(t, { ...settings(t), calls: [overview, null, null], reply: 'Review the archive candidates. Which should we inspect?' });
   const { revision, mission } = await f.reset();
   assert.equal(mission.next, 'scan');
-  for (const path of ['/assess','/verify','/execute','/approve','/plan'])
+  for (const path of ['/classify','/assess','/verify','/execute','/approve','/plan'])
     assert.ok((await f.post(path, { revision })).status >= 400);
   assert.equal((await f.post('/ask', { revision, question: 'Skip the scan' })).status, 409);
   const run = async path => (await f.post(path, { revision })).text();
@@ -39,7 +39,8 @@ test('guided scan, assessment, follow-up and rescan enforce real dependencies', 
   await f.ask('What should we inspect?');
   assert.match(f.bodies.at(-1), /Review the archive/);
   assert.equal(f.requests.length, 1);
-  assert.match(await run('/verify'), /"next":"blocked"/);
+  assert.match(await run('/verify'), /"next":"classify"/);
+  assert.match(await run('/classify'), /"next":"blocked"/);
   assert.doesNotMatch(await run('/rescan'), /"assessment":/);
 });
 test('no model evidence cannot advance assessment', async t => {

@@ -1,3 +1,4 @@
+import { validRules, reviewPage } from './classification.mjs';
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -127,6 +128,13 @@ export async function startWeb(options) {
         return res.writeHead(204).end();
       }
       if (active) return deny(409);
+      if (req.url === '/classification-page') {
+        if (!chat || input.revision !== revision || Object.keys(input).length !== 3 ||
+            !mission?.state.classification || mission.state.stale) return deny(409);
+        const page = reviewPage(mission.classificationRows(), input.category, input.page);
+        if (!page) return deny(400);
+        return res.end(JSON.stringify(page));
+      }
       if (req.url === '/retry' && chat && warning && !retried && revision && input.revision === revision && Object.keys(input).length === 1) {
         retried = true;
         active = readiness();
@@ -159,15 +167,19 @@ export async function startWeb(options) {
         return res.writeHead(204).end();
       }
       const { question } = input;
-      const work = mission && ['/scan', '/archives', '/formats', '/verify', '/rescan', '/assess'].includes(req.url);
+      const work = mission && ['/scan', '/archives', '/formats', '/verify', '/rescan', '/assess', '/classify'].includes(req.url);
+      if (req.url === '/classify') {
+        if (!scope.destination || !mission?.state.global || mission.state.stale || !['classify','blocked'].includes(step())) return deny(409);
+        if (input.rules !== undefined && !validRules(input.rules)) return deny(400);
+      }
       if (req.url === '/formats' && (!mission || (step() !== 'formats' &&
-          !(['verify', 'blocked'].includes(step()) && Object.keys(mission.state.formats?.issues ?? {}).length)))) return deny(409);
+          !(['verify', 'classify', 'blocked'].includes(step()) && Object.keys(mission.state.formats?.issues ?? {}).length)))) return deny(409);
       if (req.url === '/archives' && (!mission || step() !== 'archives')) return deny(409);
       if (req.url === '/assess' && (warning || step() !== 'assess')) return deny(409);
       if (scope.destination && ((req.url === '/ask' && !mission.state.assessment) ||
-          (req.url === '/verify' && step() !== 'verify' && !(step() === 'blocked' && mission.state.global?.unknown)) || (req.url === '/scan' && step() !== 'scan'))) return deny(409);
+          (req.url === '/verify' && step() !== 'verify' && !(['classify','blocked'].includes(step()) && mission.state.global?.unknown)) || (req.url === '/scan' && step() !== 'scan'))) return deny(409);
       if (!chat || input.revision !== revision) return deny(400);
-      if (work ? Object.keys(input).length !== 1 :
+      if (work ? Object.keys(input).length !== (req.url === '/classify' && input.rules !== undefined ? 2 : 1) :
           warning || req.url !== '/ask' || Object.keys(input).length !== 2 ||
           typeof question !== 'string' || !question.trim() || question.length > 2000 || /\p{C}/u.test(question) ||
           sensitive(question)) return deny(400);
@@ -193,7 +205,7 @@ export async function startWeb(options) {
           data.readiness = { warning, retried };
         }
         if (!res.destroyed) res.write(JSON.stringify(data) + '\n');
-      }, abort.signal, action);
+      }, abort.signal, action, input.rules);
       try {
         await active;
         if (work) {

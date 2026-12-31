@@ -4,6 +4,23 @@
 All 21 acceptance criteria have recorded evidence. [SPEC-013](013-mission-workflow/spec.md)
 is complete for the specified local investigation scope.
 
+## [SPEC-006](006-unnecessary-files/spec.md) · Unnecessary file classification
+
+Implemented in the guided workflow. All 112 backend tests and the separate
+Firefox workflow passed with synthetic services.
+
+- AC-001 · Classification tests check exact names, atypical sizes,
+  independent rule selection, hidden files and metadata precedence.
+- AC-002 · Repeated nested paths retain separate evidence. A failed RAR
+  stays unresolved and the retry test observes no extra payload request
+  from classification.
+- AC-003 · Workflow and classification tests check ordering, invalid rules,
+  paging, restart, rerun, rescan and invalidation on archive retry. Firefox
+  opens an uncertain finding from the guided action.
+
+[Rule and checkpoint limits](../docs/CONFIGURATION.md#file-classification)
+apply. No exclusion or migration is authorised. SPEC-007 is next.
+
 ## [SPEC-004](004-archive-formats/spec.md) and [SPEC-005](005-global-duplicates/spec.md)
 
 Implemented in the guided web workflow. All 109 backend tests and the
@@ -36,7 +53,7 @@ S3 archive or migration operation was used for these checks.
 
 See [reader and verification limits](../docs/CONFIGURATION.md#additional-archive-formats).
 Deployment was tested on macOS. Unreadable formats, unsupported variants
-and limits can leave gaps. Classification (SPEC-006) is next. No copy,
+and limits can leave gaps. No copy,
 exclusion or migration has been authorised by these results.
 
 ## [SPEC-003](003-zip-investigation/spec.md) · ZIP inspection
@@ -294,7 +311,7 @@ scripted local model. See [reproduction instructions](../docs/DEVELOPMENT.md#loc
 
 ## Approved roadmap
 
-Identifiers are stable. SPEC-001 through SPEC-005 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
+Identifiers are stable. SPEC-001 through SPEC-006 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
 
 | ID | Outcome | Depends on |
 | --- | --- | --- |
@@ -304,7 +321,7 @@ Identifiers are stable. SPEC-001 through SPEC-005 and SPEC-013 have feature spec
 | [SPEC-003](003-zip-investigation/spec.md) | Recursive ZIP/ZIP64 investigation and safe selective entry reads. Preserve packaged documents intact, track sizes, integrity and unresolved contents | SPEC-002 |
 | [SPEC-004](004-archive-formats/spec.md) | Extend nested investigation to TAR, GZIP, TAR.GZ, 7z, RAR and discovered formats with bounded sequential processing where needed | SPEC-003 |
 | [SPEC-005](005-global-duplicates/spec.md) | Global deterministic duplicate verification across standalone and nested files, archives, trees and backups. Identify partial overlap, unique content, context and potential savings | SPEC-002, SPEC-003 |
-| SPEC-006 | Configurable evidence-based unnecessary file classification across all logical files, with sidecar protection and uncertain cases for review | SPEC-002, SPEC-003 |
+| [SPEC-006](006-unnecessary-files/spec.md) | Configurable evidence-based unnecessary file classification across all logical files, with sidecar protection and uncertain cases for review | SPEC-002, SPEC-003 |
 | SPEC-007 | Search, filter and explore logical folders, archives, findings and unresolved evidence interactively | SPEC-001, SPEC-003, SPEC-005, SPEC-006 |
 | SPEC-008 | Iteratively plan preservation, exclusions and collision-free organisation with the user. Estimate costs and compressed source versus expanded destination sizes | SPEC-007 |
 | SPEC-009 | Human- and machine-readable deterministic manifest accounting for every object, archive hierarchy, entry, mapping, exclusion and unresolved decision | SPEC-008 |

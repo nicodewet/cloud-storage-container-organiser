@@ -50,3 +50,7 @@ strong,label { font-size:.86rem }
 #breakdown :is(th,td) { padding:.4rem; border-bottom:1px solid #d6e6df; text-align:right }
 #breakdown th:first-child { text-align:left }
 #breakdown tbody th { font-weight:400 }
+#rules label { display:block; padding:.3rem }
+#categories button,#evidence button { padding:.4rem .7rem; margin:.2rem }
+#evidence li { padding:.5rem 0; border-bottom:1px solid #ccd9d5 }
+#coverage { font-weight:600 }

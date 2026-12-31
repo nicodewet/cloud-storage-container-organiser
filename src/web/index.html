@@ -31,7 +31,21 @@
 <strong id="stage"></strong>
 <h2 id="nextAction"></h2>
 <p id="why"></p>
+<details id="rules" hidden>
+<summary>Classification rules</summary>
+<label><input type="checkbox" value="finder" checked> Finder cache (.DS_Store)</label>
+<label><input type="checkbox" value="thumbs" checked> Windows thumbnails (Thumbs.db)</label>
+<label><input type="checkbox" value="temporary" checked> Temporary and backup names</label>
+<label><input type="checkbox" value="empty" checked> Empty files</label>
+<p>Recognised sidecars are always protected. Run classification to apply these settings.</p>
+</details>
 </div>
+<section id="classification" hidden>
+<h2>File classification</h2>
+<p id="coverage"></p>
+<div id="categories"></div>
+<div id="evidence" aria-live="polite"></div>
+</section>
 <h2>Measured evidence</h2>
 <strong id="inventory"></strong>
 <p id="snapshot"></p>
@@ -69,6 +83,7 @@
 <button id="scan">Start scan</button>
 <button id="assess" hidden>Start assessment</button>
 <button id="archives" hidden>Inspect ZIP contents</button>
+<button id="classify" hidden>Classify files</button>
 <button id="formats" hidden>Inspect remaining archives</button>
 <button id="verify">Find duplicates across all files</button>
 <button id="rescan">Rescan</button>

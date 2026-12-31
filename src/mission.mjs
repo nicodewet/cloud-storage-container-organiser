@@ -102,6 +102,7 @@ export function openMission(root, scope, limits) {
       const result = read('matches');
       if (digest(result.summary) !== digest(state.global) || result.basis !== fingerprint) invalid();
     }
+    if (state.classification && !state.stale) classificationRows();
     if (state.zip && digest(rebuilt) !== digest(state.zip)) invalid();
     if (state.count !== count || bytes !== state.bytes || state.fingerprint !== fingerprint ||
         (state.assessment && (!state.complete || state.assessment.basis !== fingerprint))) invalid();
@@ -110,11 +111,12 @@ export function openMission(root, scope, limits) {
   let recheck = Boolean(scope.destination && state.pages);
   function summary() {
     if (failed) return undefined;
-    const { token, fingerprint, assessment, formatVersions, ...safe } = state;
+    const { token, fingerprint, assessment, formatVersions, classificationSlot, ...safe } = state;
     if (state.stale) {
       delete safe.zip;
       delete safe.formats;
       delete safe.global;
+      delete safe.classification;
       delete safe.comparison;
     }
     if (safe.global) {
@@ -199,13 +201,39 @@ export function openMission(root, scope, limits) {
   function formatName(index) {
     return 'formats-' + index + (state.formatVersions?.[index] ? '-new' : '');
   }
+  function classificationRows() {
+    if (!state.global || state.stale || state.classification?.version !== 1) invalid();
+    const report = read('classification-' + state.classificationSlot);
+    if (report.basis !== digest([state.fingerprint, state.global]) ||
+        digest(report.summary) !== digest(state.classification)) invalid();
+    return report.rows;
+  }
+  function finishClassification(report) {
+    const previous = state.classificationSlot;
+    const slot = previous === 1 ? 0 : 1;
+    const data = { ...report, basis: digest([state.fingerprint, state.global]) };
+    if (Buffer.byteLength(JSON.stringify(data)) > 8388400) throw new GuardrailError('inventory_disk_or_size_limit');
+    storeEvidence('classification-' + slot, data);
+    if (previous !== undefined) state.disk -= Buffer.byteLength(JSON.stringify(read('classification-' + previous))) + 256;
+    state.classification = report.summary;
+    state.classificationSlot = slot;
+    save();
+    if (previous !== undefined) unlinkSync(join(dir, 'classification-' + previous));
+  }
   function reopenComparison() {
     if (!state.global) return;
     const file = join(dir, 'matches');
     check(file);
     state.disk -= Buffer.byteLength(JSON.stringify(read('matches'))) + 256;
+    const slot = state.classificationSlot;
+    if (slot !== undefined) {
+      state.disk -= Buffer.byteLength(JSON.stringify(read('classification-' + slot))) + 256;
+      delete state.classificationSlot;
+      delete state.classification;
+    }
     delete state.global;
     save();
+    if (slot !== undefined) unlinkSync(join(dir, 'classification-' + slot));
     unlinkSync(file);
   }
   function recordFormat(report, index = state.formats?.done ?? 0) {
@@ -270,7 +298,7 @@ export function openMission(root, scope, limits) {
     for (let i = 0; i < previous.pages; i++) unlinkSync(join(dir, 'page-' + i));
     for (let i = 0; i < (previous.zip?.done ?? 0); i++) unlinkSync(join(dir, 'zip-' + i));
     for (let i = 0; i < (previous.formats?.done ?? 0); i++) unlinkSync(join(dir, 'formats-' + i + (previous.formatVersions?.[i] ? '-new' : '')));
-    for (const name of ['matches', 'logical-hashes']) if (existsSync(join(dir, name))) unlinkSync(join(dir, name));
+    for (const name of ['matches', 'logical-hashes', 'classification-0', 'classification-1']) if (existsSync(join(dir, name))) unlinkSync(join(dir, name));
     clearHashes();
   }
   const hashes = new Map();
@@ -330,7 +358,7 @@ export function openMission(root, scope, limits) {
     state.nextGroup = index + 1;
     save();
   }
-  return { reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
+  return { classificationRows, finishClassification, reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
     get recheck() { return recheck; },
     checked() { recheck = false; },
     invalidate() {

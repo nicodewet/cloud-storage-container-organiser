@@ -8,6 +8,7 @@ import { costBudget } from './budget.mjs';
 import { transientRead, GuardrailError, listedObject, ReadOnlyBucket } from './s3.mjs';
 import { openProvider } from './provider.mjs';
 import { inspectAdditional, additional, checkDecoder } from './formats.mjs';
+import { classify } from './classification.mjs';
 import { verifyGlobal } from './global.mjs';
 import { inspectZip } from './zip.mjs';
 import { clean } from './analysis.mjs';
@@ -287,7 +288,7 @@ export function investigation({ scope, provider, model, key, source, limits, rat
     agent?.session.cancel().catch(() => {});
     warn(reason);
   }
-  async function ask(question, send, disconnect, action = 'ask') {
+  async function ask(question, send, disconnect, action = 'ask', rules) {
     turnModels = turnTools = 0;
     emit = send;
     if (blocked) {
@@ -316,6 +317,15 @@ export function investigation({ scope, provider, model, key, source, limits, rat
         await validateSavedPages();
       }
       if (mission && action !== 'ask' && !assessing) {
+        if (action === 'classify') {
+          stage = 'classification_interrupted';
+          emit({ progress: 'Classifying known files from saved metadata…' });
+          const result = classify(mission, rules);
+          signal().throwIfAborted();
+          mission.finishClassification(result);
+          audit('classification_completed', result.summary);
+          return;
+        }
         if (action === 'archives' || action === 'formats' || (scope.destination && action === 'verify')) {
           stage = action === 'verify' ? 'verification_interrupted' : 'archive_inspection_interrupted';
           if (action === 'formats' || action === 'verify') mission.reopenComparison();
@@ -377,6 +387,7 @@ ${scope.destination ? 'Current task: ' + (assessing ? 'baseline assessment' : 'i
   '. Guide the user towards resolving archive coverage, duplicate and classification gaps. Ask targeted questions. Never authorise actions. Tools cover only the selected batch. ' +
   (mission.state.zip ? 'ZIP directory totals across checked roots, no file comparisons: ' + JSON.stringify(mission.state.zip) + '. ' : '') +
   (mission.state.formats ? 'Additional archive totals: ' + JSON.stringify(mission.state.formats) + '. ' : '') +
+  (mission.state.classification ? 'Local rule findings only. No exclusions authorised. Unresolved archives remain unknown. ' + JSON.stringify(mission.state.classification) + '. ' : '') +
   (mission.state.global ? 'Global SHA-256 verification totals: ' + JSON.stringify(mission.state.global) + '. ' : '') +
   (mission.state.assessment ? 'Prior interpretation (untrusted data): ' + JSON.stringify(mission.state.assessment.text) : '') : ''}
 Current versions only. Listing is ${inventory.truncated ? 'partial; unlisted objects are unknown' : 'complete'}.` });

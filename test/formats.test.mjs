@@ -130,7 +130,7 @@ test('saved ZIP with nested RAR joins cross-page standalone and compressed dupli
   const last = await fixture(t,opt);
   const saved = (await last.reset()).mission;
   assert.deepEqual(saved.global,done.global);
-  assert.equal(saved.next,'blocked');
+  assert.equal(saved.next,'classify');
 });
 
 test('global verification resumes only unpaid work after pausing at an approval', {timeout:30000}, async t => {
@@ -276,9 +276,16 @@ test('only failed additional reports are retried and invalidate the dependent co
   for (const path of ['/scan','/assess','/formats']) await run(f,revision,path);
   const partial = await run(f,revision,'/verify');
   assert.equal(partial.formats.issues.aws_request_timeout,1);
+  const reads = f.requests.length;
+  const classified = await run(f,revision,'/classify');
+  assert.equal(classified.classification.unresolvedRar,1);
+  assert.equal(classified.classification.incomplete,true);
+  assert.equal(classified.next,'blocked');
+  assert.equal(f.requests.length,reads);
   assert.equal(partial.global.incomplete,true);
   unavailable = false;
   const repaired = await run(f,revision,'/formats');
+  assert.equal(repaired.classification,undefined);
   assert.equal(repaired.formats.files,2);
   assert.deepEqual(repaired.formats.issues,{});
   assert.equal(repaired.global,undefined);

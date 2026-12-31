@@ -101,7 +101,7 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   const archive = zip([{ name: 'inside.jpg', body: 'synthetic' },
     { name: 'nested.jpg.gz', body: gzipSync('synthetic') }]);
   const guided = await fixture(t, { missionRoot, destination: 'target-demo', wait: 1100,
-    objects: ['photos.zip', 'copy.zip', 'photo.jpg', 'unknown'].map(name => ({ name, size: archive.length })), objectData: () => archive, calls: [overview, null, null],
+    objects: ['photos.zip', 'copy.zip', 'photo.jpg', 'unknown.tmp'].map(name => ({ name, size: archive.length })), objectData: () => archive, calls: [overview, null, null],
     reply: 'Check possible archives. Which folders matter to you?' });
   await connect(guided);
   await see('Start with a scan');
@@ -137,7 +137,14 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await see('Estimating comparison time');
   await see('left at current speed');
   assert.ok(await page.$eval('#meter', el => el.value > 0 && el.value < el.max));
+  await see('Classify files');
+  await page.waitForSelector('#classify:enabled');
+  await page.click('#classify');
   await see('Planning is blocked');
+  await page.waitForSelector('#categories button:enabled');
+  await page.click('#categories button');
+  await see('Temporary or backup name');
+  assert.match(await page.$eval('#evidence', el => el.innerText), /unknown.tmp/);
   await see('2 verified matching sets');
   await see('6 completed · 0 remaining · 0 failed');
   assert.ok(await page.$('#guide #comparisonCounts'));

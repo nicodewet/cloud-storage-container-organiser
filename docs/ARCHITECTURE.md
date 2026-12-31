@@ -107,6 +107,26 @@ is written within the inventory quota. Restart checks report checksums,
 root identities and rebuilt totals. Resume skips completed roots.
 The coverage table for S3 objects stays separate from entry counts.
 
+### File classification
+
+The guided workflow offers classification after global comparison, even
+with partial coverage. Both steps use the same ordered logical inventory.
+The classifier verifies count and size against the comparison and records
+unresolved .rar reports separately. It never opens or retries an archive.
+
+The private checksummed report binds the rules, totals and findings to
+the source fingerprint and comparison summary. Each finding carries the
+source ordinal and applicable ZIP and additional archive entry indices.
+The UI shows these as one-based record numbers alongside bounded, escaped
+display paths. Identical names remain distinct. Other files are the
+complement of the recorded findings in the bound inventory.
+
+Replacement writes an alternate report before switching the progress
+pointer. Reopening comparison or rescanning discards dependent findings.
+Stale evidence is hidden. The authenticated review route returns up to
+20 findings per page. Audit and classification context for follow-up
+questions use aggregate results only. No decision authorises exclusion.
+
 ### Additional formats and global comparison
 
 The [format dispatcher](../src/formats.mjs) enumerates standalone archive
