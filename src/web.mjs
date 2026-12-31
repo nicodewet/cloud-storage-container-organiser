@@ -13,6 +13,7 @@ import { createAudit } from './audit.mjs';
 import { boundedBody, checkAccess } from './provider.mjs';
 import { investigation } from './investigation.mjs';
 import { downloadRates } from './download-approval.mjs';
+import { explore, inspectOccurrence } from './explorer.mjs';
 
 const assets = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css']]
   .map(([path, file], i) => [path, { type: ['text/html', 'text/javascript', 'text/css'][i],
@@ -134,6 +135,15 @@ export async function startWeb(options) {
         const page = reviewPage(mission.classificationRows(), input.category, input.page);
         if (!page) return deny(400);
         return res.end(JSON.stringify(page));
+      }
+      if (req.url === '/explore') {
+        if (!chat || input.revision !== revision || !mission) return deny(409);
+        const result = explore(mission, Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'revision')));
+        return res.end(JSON.stringify(result));
+      }
+      if (req.url === '/explore-detail') {
+        if (!chat || input.revision !== revision || Object.keys(input).length !== 2) return deny(400);
+        return res.end(JSON.stringify(inspectOccurrence(mission, input.id)));
       }
       if (req.url === '/retry' && chat && warning && !retried && revision && input.revision === revision && Object.keys(input).length === 1) {
         retried = true;

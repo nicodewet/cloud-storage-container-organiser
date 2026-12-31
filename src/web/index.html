@@ -47,6 +47,22 @@
 <div id="evidence" aria-live="polite"></div>
 </section>
 <h2>Measured evidence</h2>
+<section id="explorer" aria-labelledby="explorerTitle">
+<h2 id="explorerTitle">Explore saved files and findings</h2>
+<form id="exploreForm">
+<label>Search name or path <input id="exploreQuery" maxlength="160"></label>
+<label>Folder path <input id="exploreFolder" maxlength="512"></label>
+<label>Type <input id="exploreType" maxlength="32" placeholder="Any type"></label>
+<label>Minimum bytes <input id="exploreMin" type="number" min="0"></label>
+<label>Maximum bytes <input id="exploreMax" type="number" min="0"></label>
+<label>Location <select id="exploreArchived"><option value="">Any</option><option value="false">Standalone</option><option value="true">Inside archive</option></select></label>
+<label>Duplicate <select id="exploreDuplicate"><option value="">Any</option><option>verified</option><option>unique</option><option>unresolved</option></select></label>
+<label>Classification <select id="exploreClassification"><option value="">Any</option><option>likely-unnecessary</option><option>uncertain</option><option>protected</option><option>unmatched</option></select></label>
+<button>Search saved evidence</button>
+</form>
+<p id="exploreStatus" role="status"></p><p id="exploreGaps"></p><ol id="exploreFolders"></ol><ol id="exploreResults"></ol>
+<button id="exploreMore" hidden>More results</button>
+</section>
 <strong id="inventory"></strong>
 <p id="snapshot"></p>
 <p id="findings"></p>

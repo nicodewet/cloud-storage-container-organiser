@@ -1,5 +1,6 @@
 const $ = selector => document.querySelector(selector);
 let code, revision, provider, stopped = false;
+let explorePage = 0;
 const status = message => $('#status').textContent = message;
 let check;
 function duration(seconds) {
@@ -76,6 +77,47 @@ async function request(path, data) {
   if (!response.ok) throw new Error();
   return response;
 }
+async function runExplore(page = 0) {
+  const query = $('#exploreQuery').value;
+  const type = $('#exploreType').value.trim();
+  const archived = $('#exploreArchived').value;
+  const payload = { revision, page, query, folder: $('#exploreFolder').value.trim() };
+  if (type) payload.type = type;
+  if (archived) payload.archived = archived === 'true';
+  for (const [id, key] of [['exploreMin','minSize'],['exploreMax','maxSize']])
+    if ($('#' + id).value !== '') payload[key] = Number($('#' + id).value);
+  for (const [id,key] of [['exploreDuplicate','duplicate'],['exploreClassification','classification']])
+    if ($('#' + id).value) payload[key] = $('#'+id).value;
+  const response = await request('/explore', payload);
+  const result = await response.json();
+  if (!page) $('#exploreResults').replaceChildren();
+  if (!page) {
+    $('#exploreFolders').replaceChildren();
+    for (const folder of result.folders) { const li = document.createElement('li'); li.textContent = folder; $('#exploreFolders').append(li); }
+    $('#exploreGaps').textContent = result.gaps.length ? 'Unresolved coverage · ' + result.gaps.map(g => g.reason.replaceAll('_',' ') + ' (' + g.count + ')').join(', ') : '';
+  }
+  for (const item of result.items) {
+    const li = document.createElement('li');
+    const title = document.createElement('strong'); title.textContent = item.path;
+    const detail = document.createElement('p'); detail.textContent = `${item.size} bytes · ${item.archived ? 'archive entry' : 'standalone'} · ${item.duplicate} duplicate status · ${item.classification} classification · ${item.evidence}`;
+    const button = document.createElement('button'); button.textContent = 'Inspect evidence';
+    button.addEventListener('click', async () => {
+      try { const response = await request('/explore-detail', { revision, id:item.id }); const evidence = await response.json(); detail.textContent = `${evidence.size} bytes · ${evidence.ancestry.join(' → ') || 'standalone'} · ${evidence.evidence} · ${evidence.duplicate} · ${evidence.classification}${evidence.rule ? ' · rule ' + evidence.rule : ''}`; }
+      catch { detail.textContent = 'Evidence is stale or unavailable. Search again.'; }
+    });
+    li.append(title, detail, button); $('#exploreResults').append(li);
+  }
+  explorePage = page;
+  $('#exploreStatus').textContent = `${number(result.total)} matching occurrences${result.incomplete ? ' · saved evidence is incomplete' : ''}`;
+  $('#exploreMore').hidden = !result.more;
+}
+$('#exploreForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  try { await runExplore(0); } catch { $('#exploreStatus').textContent = 'Could not search current saved evidence. Refresh the mission and try again.'; }
+});
+$('#exploreMore').addEventListener('click', async () => {
+  try { await runExplore(explorePage + 1); } catch { $('#exploreStatus').textContent = 'Saved evidence changed. Search again to refresh results.'; }
+});
 const number = value => value.toLocaleString('en-US', { maximumFractionDigits: 6 });
 const gb = bytes => bytes > 0 && bytes < 1000 ? '<0.000001 GB' : number(bytes / 1e9) + ' GB';
 let limits;

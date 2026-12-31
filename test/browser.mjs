@@ -145,6 +145,13 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await page.click('#categories button');
   await see('Temporary or backup name');
   assert.match(await page.$eval('#evidence', el => el.innerText), /unknown.tmp/);
+  await page.type('#exploreQuery', 'unknown.tmp');
+  await page.click('#exploreForm button');
+  await see('team/unknown.tmp');
+  await page.click('#exploreResults button');
+  await see('uncertain');
+  await see('rule temporary');
+  assert.equal(guided.requests.length, 1);
   await see('2 verified matching sets');
   await see('6 completed · 0 remaining · 0 failed');
   assert.ok(await page.$('#guide #comparisonCounts'));

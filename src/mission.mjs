@@ -208,6 +208,12 @@ export function openMission(root, scope, limits) {
         digest(report.summary) !== digest(state.classification)) invalid();
     return report.rows;
   }
+  function globalReport() {
+    if (!state.global || state.stale) invalid();
+    const report = read('matches');
+    if (report.basis !== state.fingerprint || digest(report.summary) !== digest(state.global)) invalid();
+    return report;
+  }
   function finishClassification(report) {
     const previous = state.classificationSlot;
     const slot = previous === 1 ? 0 : 1;
@@ -358,7 +364,7 @@ export function openMission(root, scope, limits) {
     state.nextGroup = index + 1;
     save();
   }
-  return { classificationRows, finishClassification, reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
+  return { classificationRows, globalReport, finishClassification, reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
     get recheck() { return recheck; },
     checked() { recheck = false; },
     invalidate() {

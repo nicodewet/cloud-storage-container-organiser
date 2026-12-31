@@ -19,7 +19,32 @@ Firefox workflow passed with synthetic services.
   opens an uncertain finding from the guided action.
 
 [Rule and checkpoint limits](../docs/CONFIGURATION.md#file-classification)
-apply. No exclusion or migration is authorised. SPEC-007 is next.
+apply. No exclusion or migration is authorised.
+
+## [SPEC-007](007-interactive-exploration/spec.md) · Interactive storage exploration
+
+The authenticated read-only explorer searches and filters saved logical
+inventory by path, folder, type, size, archive location, duplicate status and
+classification status. Stable occurrence references support detail views
+with provenance, archive ancestry, verified duplicate set, applied
+classification rule and saved evidence state. Aggregate unresolved coverage
+is shown with its recorded reason. Query work does not trigger storage or
+model calls. The service checks validated mission checkpoints.
+
+Synthetic backend coverage exercises search, folder and archive filters,
+classification detail, forged and overlong query rejection, audit redaction
+and absence of additional storage or provider calls. The full test suite
+passed after the explorer fixture's configured prefix was corrected. Syntax
+checks and `git diff --check` passed.
+
+The guided conversation already supports contextual agent follow-up
+questions under the existing provider disclosure and usage controls. The
+explorer does not automatically send search results to the model. Aggregate
+archive gaps cannot be mapped to every missing occurrence because existing
+checkpoints do not retain a per-occurrence record for all failures. These
+gaps remain visible as aggregate blockers. SPEC-007 is implemented for the
+available saved evidence model. Browser-specific explorer interaction has
+not yet been separately exercised in Firefox.
 
 ## [SPEC-004](004-archive-formats/spec.md) and [SPEC-005](005-global-duplicates/spec.md)
 
