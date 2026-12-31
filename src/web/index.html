@@ -50,13 +50,27 @@
 <p id="zipMedia"></p>
 <p id="zipGaps"></p>
 </div>
+<div id="extraResults" hidden>
+<h2>Additional archive contents</h2>
+<p id="extraCounts"></p>
+</div>
+<div id="comparison" hidden>
+<h2>Global duplicate results</h2>
+<strong id="savings"></strong>
+<p id="coverageGlobal"></p>
+<p id="overlap"></p>
+<details><summary>Review largest matches and shared folders</summary>
+<div id="matchExamples"></div></details>
+<p>Names, location and metadata may matter. No copies have been selected for removal.</p>
+</div>
 <div id="interpretation" hidden><h2>AI assessment</h2><p id="assessment"></p></div>
 <p id="checks"></p>
 <div class="actions">
 <button id="scan">Start scan</button>
 <button id="assess" hidden>Start assessment</button>
 <button id="archives" hidden>Inspect ZIP contents</button>
-<button id="verify">Compare whole objects</button>
+<button id="formats" hidden>Inspect remaining archives</button>
+<button id="verify">Find duplicates across all files</button>
 <button id="rescan">Rescan</button>
 </div>
 <div id="verification" hidden>
@@ -65,7 +79,8 @@
 <div id="volumeRead"></div>
 <div id="timing"></div>
 </div>
-<p>Scans save metadata locally. Duplicate checks download candidates and may incur charges. Checks run within batches. Matches across batches remain unknown. Chat starts with the first batch. Switch batches to investigate later pages.</p>
+<p id="jobNotice" role="alert" hidden></p>
+<p>Scans save metadata locally. Duplicate checks download candidates and may incur charges. Global checks include listed archive entries. Chat tools cover one batch at a time. Chat starts with the first batch. Switch batches to investigate later pages.</p>
 <p>Starting a job clears the current chat. Closing this tab stops work at the last checkpoint.</p>
 <h2>Estimated spending</h2>
 <strong id="spend"></strong>

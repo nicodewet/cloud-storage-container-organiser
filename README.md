@@ -11,7 +11,7 @@ system-generated files.
 
 The current release investigates a source bucket. It cannot yet migrate
 files or verify a destination. Use the CLI for reports or the web UI for
-resumable scans, ZIP inspection, duplicate checks and interactive questions. The CLI and
+resumable scans, recursive archive inspection, global duplicate checks and interactive questions. The CLI and
 web application keep separate inventories.
 
 **AI assessment and web conversation require a working provider API key,
@@ -68,22 +68,29 @@ illustrative rates and cannot guarantee your bill.
    selectively opens nested ZIPs. AWS retrieval, transfer and request
    charges can apply. No AI call is needed for inspection.
    [Inspection limits](docs/CONFIGURATION.md#zip-inspection) apply.
-4. Ask follow-up questions or select **Compare whole objects**. If you
-   need to compare photos inside ZIPs, leave this step paused. It can only
-   compare complete S3 objects within each batch. This can
-   download candidate files. Review the estimated AWS costs. Matches
-   across batches remain unresolved. The app explains why planning is
-   blocked when the available checks finish.
+4. Select **Inspect remaining archives** when offered. This checks
+   additional containers, including RAR files previously listed inside
+   ZIPs. It reuses saved ZIP directories. The local reader needs
+   [Python and libarchive](docs/CONFIGURATION.md#additional-archive-formats).
+   Supported sequential archives are downloaded and hashed locally.
+5. Select **Find duplicates across all files**. The app compares files
+   of equal size across all saved pages and supported archives. AWS
+   reads may incur charges. Review **Global duplicate results** for
+   matching sets, examples, differences, unresolved checks and potential
+   savings in uncompressed file size. Actual S3 storage can differ.
+   No file is removed or selected for deletion.
 
-Follow progress just below the action buttons. Duplicate checks show elapsed
-time and estimate time remaining for the current batch from observed
-throughput. File sizes, skipped reads, approvals and network speed can
-change the estimate. Later batches have unknown download volumes.
-Whole-object comparison hashes file streams, including ZIPs, without extracting archives
-or saving file contents to disk.
+If ZIP inspection was already completed, restart the web app and follow
+the next action. There is no need to repeat the scan for unchanged sources.
+The initial AI assessment predates archive inspection. Later questions can
+use aggregate findings. The archive and comparison jobs require no model.
 
-Pause a scan, ZIP inspection or duplicate check to resume it later. Closing the browser
-stops active work. Completed pages, ZIP reports and active batch hashes survive restart.
+Follow progress below the action buttons. The comparison estimates time
+from observed throughput. File sizes, skipped reads, approvals and network
+speed can change the estimate. Pause jobs before closing the browser.
+Completed pages, archive reports and successful hashes survive restart.
+An interrupted file may incur another charge on resume.
+
 Use **Rescan** after source changes. Switching chat batches resets chat.
 
 Starting a job clears the chat. Inventory metadata and progress are sensitive
@@ -98,7 +105,7 @@ prefix. Follow up with “How large is it?” Expand the tool evidence to check
 the answer and **Session usage and limits** to see usage in decimal GB
 and remaining constraints. Web sessions allow 1,000 GB of S3 downloads
 within 1,100 GB of total transfer. Charges can accrue before a prompt.
-When ZIP inspection or duplicate verification would exceed a
+When archive inspection or duplicate verification would exceed a
 download or transfer threshold, review the estimated cost and choose
 **Allow one read** or **Decline**. Check the [pricing assumptions](docs/CONFIGURATION.md#download-approval)
 before relying on the estimate.

@@ -4,8 +4,10 @@ export function nextAction(state, downstream) {
   if (!state.complete) return 'scan';
   if (!state.assessment) return 'assess';
   if ((state.zip?.done ?? 0) < (state.types?.zip?.count ?? 0)) return 'archives';
-  if (state.offset < state.pages) return 'verify';
-  if (state.zip?.incomplete || state.skipped || !downstream) return 'blocked';
+  const extra = (state.types?.archive?.count ?? 0) + (state.zip?.issues?.unsupported_archive ?? 0);
+  if ((state.formats?.done ?? 0) < extra) return 'formats';
+  if (!state.global && (state.count !== undefined || state.offset < state.pages)) return 'verify';
+  if (state.global?.incomplete || state.skipped || !downstream) return 'blocked';
   const { manifest, approval, reconciliation } = downstream;
   if (!manifest?.digest || !manifest.scope || manifest.scope !== downstream.scope ||
       !manifest.destination || manifest.destination !== downstream.destination ||

@@ -97,6 +97,11 @@ export function openMission(root, scope, limits) {
         addZip(rebuilt, report.summary);
       }
     }
+    for (let i = 0; i < (state.formats?.done ?? 0); i++) read('formats-' + i);
+    if (state.global && !state.stale) {
+      const result = read('matches');
+      if (digest(result.summary) !== digest(state.global) || result.basis !== fingerprint) invalid();
+    }
     if (state.zip && digest(rebuilt) !== digest(state.zip)) invalid();
     if (state.count !== count || bytes !== state.bytes || state.fingerprint !== fingerprint ||
         (state.assessment && (!state.complete || state.assessment.basis !== fingerprint))) invalid();
@@ -106,7 +111,15 @@ export function openMission(root, scope, limits) {
   function summary() {
     if (failed) return undefined;
     const { token, fingerprint, assessment, ...safe } = state;
-    if (state.stale) delete safe.zip;
+    if (state.stale) {
+      delete safe.zip;
+      delete safe.formats;
+      delete safe.global;
+    }
+    if (safe.global) {
+      const { examples, treeExamples } = read('matches');
+      safe.matches = { examples, treeExamples };
+    }
     return { ...safe, recheck, destination: scope.destination, ...workflowSummary(state),
       assessment: assessment?.text };
   }
@@ -170,6 +183,54 @@ export function openMission(root, scope, limits) {
     state.zip = totals;
     save();
   }
+  function evidence(kind, index) {
+    if (failed || state.stale || recheck || !integer(index) || !['zip', 'formats'].includes(kind) ||
+        index >= (state[kind]?.done ?? 0)) invalid();
+    return read(kind + '-' + index);
+  }
+  function storeEvidence(name, data) {
+    if (failed || state.stale || recheck || !state.complete) invalid();
+    const disk = state.disk + Buffer.byteLength(JSON.stringify(data)) + 256;
+    if (disk > limits.inventoryDiskBytes) throw new GuardrailError('inventory_disk_or_size_limit');
+    write(name, data);
+    state.disk = disk;
+  }
+  function recordFormat(report) {
+    const f = state.formats ??= { done: 0, files: 0, bytes: 0, issues: {}, types: {} };
+    storeEvidence('formats-' + f.done, report);
+    if (report.issue) f.issues[report.issue] = (f.issues[report.issue] ?? 0) + 1;
+    for (const row of report.entries ?? []) if (row.hash) {
+      f.files++;
+      f.bytes += row.size;
+      f.types[row.type] = (f.types[row.type] ?? 0) + 1;
+    }
+    f.done++;
+    save();
+  }
+  function globalHashes() {
+    const path = join(dir, 'logical-hashes');
+    const result = new Map();
+    if (!existsSync(path)) return result;
+    check(path);
+    for (const line of readFileSync(path, 'utf8').trimEnd().split('\n')) {
+      if (!/^[a-f0-9]{144}$/.test(line) || digest([state.fingerprint, line.slice(0,128)]).slice(0,16) !== line.slice(128)) invalid();
+      result.set(line.slice(0,64), line.slice(64,128));
+    }
+    return result;
+  }
+  function rememberLogical(key, hash) {
+    const line = key + hash;
+    const path = join(dir, 'logical-hashes');
+    if (existsSync(path)) check(path);
+    if (state.disk + 145 > limits.inventoryDiskBytes) throw new GuardrailError('inventory_disk_or_size_limit');
+    appendFileSync(path, line + digest([state.fingerprint, line]).slice(0,16) + '\n', { mode: 0o600, flush: true });
+    state.disk += 145;
+  }
+  function finishGlobal(report) {
+    storeEvidence('matches', { ...report, basis: state.fingerprint });
+    state.global = report.summary;
+    save();
+  }
   function reset() {
     recheck = false;
     const previous = state;
@@ -178,6 +239,8 @@ export function openMission(root, scope, limits) {
     save();
     for (let i = 0; i < previous.pages; i++) unlinkSync(join(dir, 'page-' + i));
     for (let i = 0; i < (previous.zip?.done ?? 0); i++) unlinkSync(join(dir, 'zip-' + i));
+    for (let i = 0; i < (previous.formats?.done ?? 0); i++) unlinkSync(join(dir, 'formats-' + i));
+    for (const name of ['matches', 'logical-hashes']) if (existsSync(join(dir, name))) unlinkSync(join(dir, name));
     clearHashes();
   }
   const hashes = new Map();
@@ -185,20 +248,47 @@ export function openMission(root, scope, limits) {
     hashes.clear();
     if (existsSync(join(dir, 'hashes'))) unlinkSync(join(dir, 'hashes'));
   }
-  function cached(objects) {
-    hashes.clear();
+  function previousHashes() {
+    const prior = new Map();
     const journal = join(dir, 'hashes');
     if (existsSync(journal)) {
       check(journal);
-      const known = new Map(objects.map(o => [digest([id, state.offset, o]), o]));
       for (const line of readFileSync(journal, 'utf8').trimEnd().split('\n')) {
         if (!/^[a-f0-9]{144}$/.test(line) || digest(line.slice(0, 128)).slice(0, 16) !== line.slice(128)) invalid();
-        const object = known.get(line.slice(0, 64));
-        if (!object) invalid();
-        hashes.set(object.key, line.slice(64, 128));
+        prior.set(line.slice(0, 64), line.slice(64, 128));
       }
     }
+    return prior;
+  }
+  function cached(objects) {
+    hashes.clear();
+    const prior = previousHashes();
+    if (!prior.size) return hashes;
+    for (const object of objects) {
+      const key = digest([id, state.offset, object]);
+      if (prior.has(key)) {
+        hashes.set(object.key, prior.get(key));
+        prior.delete(key);
+      }
+    }
+    if (prior.size) invalid();
     return hashes;
+  }
+  function rememberedObjects() {
+    const prior = previousHashes();
+    const known = new Map();
+    // Match exact raw listing records in this mission and original batch.
+    for (let p = state.offset; prior.size && p < state.pages; p++) {
+      for (const object of read('page-' + p)) {
+        const key = digest([id, state.offset, object]);
+        if (prior.has(key)) {
+          known.set(rootRecord(scope, object).id, prior.get(key));
+          prior.delete(key);
+        }
+      }
+    }
+    if (prior.size) invalid();
+    return known;
   }
   function remember(object, hash) {
     const record = digest([id, state.offset, object]) + hash;
@@ -210,7 +300,7 @@ export function openMission(root, scope, limits) {
     state.nextGroup = index + 1;
     save();
   }
-  return { close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
+  return { rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
     get recheck() { return recheck; },
     checked() { recheck = false; },
     invalidate() {

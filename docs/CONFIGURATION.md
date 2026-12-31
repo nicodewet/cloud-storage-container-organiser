@@ -202,12 +202,54 @@ unresolved. The app saves completed reports including these gaps.
 Resuming retries an interrupted root, which can repeat charges.
 Rescan replaces reports and retains spending totals.
 
+### Additional archive formats
+
+The guided **Inspect remaining archives** step uses a local Python 3.9+
+interpreter and system libarchive with RAR, RAR5, 7z, TAR and ZIP readers.
+On macOS the app looks first for the Command Line Tools Python, then
+/usr/bin/python3. Linux uses /usr/bin/python3 and libarchive.so.13.
+The app checks this helper before requesting archive payloads.
+gzip is decoded locally with zlib, including TAR.GZ and TGZ.
+Other formats or unsupported codec variants stay unresolved.
+
+Each additional root or previously listed non-ZIP member must fit within
+32 MiB. Each decoded file or intermediate gzip stream has the same limit.
+The reader enforces four nested levels, 10,000 entries, 2 MiB total path
+text, 1,024 bytes per path, a 200-fold per-container expansion ceiling and
+128 MiB cumulative expansion per invocation. gzip intermediates count too.
+Unsafe, encrypted, corrupt or over-limit input leaves the entire affected
+container unresolved. The reader creates no extracted files on disk.
+The child has 25 CPU seconds, a 30-second deadline and a 6 MiB output cap.
+Linux limits address space to 512 MiB. macOS samples resident memory every
+250 ms and terminates the helper over 512 MiB. Brief spikes are possible.
+
+### Global duplicate verification
+
+The guided comparison covers up to 50,000 logical files, 64 MiB of
+accounted ZIP reports and path metadata, and 1 TB of pending logical
+candidate bytes per run. These computation limits are independent of AWS
+transfer approvals. Standalone candidates stream through SHA-256.
+ZIP candidates are read in ranges of up to 4 MiB and hashed while
+decompressing. The 32 MiB nested container limit still applies to opening
+parent archives. Candidate streams are checked against declared size,
+ratio and CRC. Previously read sequential entries reuse their hashes.
+
+The comparison handles up to 500,000 folder memberships, 16 MiB of
+distinct scope paths, 25,000 overlapping pairs and 500,000 pair comparisons.
+The private result must fit in one 8 MiB checkpoint. A pair limit marks
+overlap incomplete. Other exhausted limits stop affected work. Unread
+entries or failures prevent claims of complete coverage. Directories and
+backups are compared by counts of matching content, independently of
+filenames. Empty directories have no comparable files. Each extra copy
+contributes its expanded size once. This estimate cannot predict the
+destination bill or justify discarding any file.
+
 ### Download approval
 
 The session view uses decimal GB (1 GB = 1,000,000,000 bytes). Initial
 download and transfer thresholds are 1,000 GB and 1,100 GB respectively.
 Downloads count towards both. Charges can accrue before any prompt.
-A ZIP inspection or duplicate check pauses before an S3 GET that would exceed either data
+An archive inspection or duplicate check pauses before an S3 GET that would exceed either data
 threshold. Each approval covers one attempt, including its transfer reservation.
 Retries are assessed again. Declining skips further over-budget reads in
 this conversation or stops the current job. A disconnect or expired execution timer cancels the

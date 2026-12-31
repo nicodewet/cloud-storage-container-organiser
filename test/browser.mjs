@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { gzipSync } from 'node:zlib';
 import { zip } from './zip-fixture.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -97,7 +98,8 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await see('1 model request');
   assert.equal(mission.requests.length, 1);
 
-  const archive = zip([{ name: 'inside.jpg', body: 'synthetic' }]);
+  const archive = zip([{ name: 'inside.jpg', body: 'synthetic' },
+    { name: 'nested.jpg.gz', body: gzipSync('synthetic') }]);
   const guided = await fixture(t, { missionRoot, destination: 'target-demo', wait: 1100,
     objects: ['photos.zip', 'copy.zip', 'photo.jpg', 'unknown'].map(name => ({ name, size: archive.length })), objectData: () => archive, calls: [overview, null, null],
     reply: 'Check possible archives. Which folders matter to you?' });
@@ -122,16 +124,21 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await page.click('#archives');
   await see('2 files listed');
   await see('Images 2');
-  await see('Compare whole S3 objects only');
-  assert.match(await page.$eval('#guide', el => el.innerText), /cannot find matching photos/);
+  await see('Inspect remaining archives');
+  await page.waitForSelector('#formats:enabled');
+  await page.click('#formats');
+  await see('Additional archive contents');
+  await see('Find duplicates across all files');
+  assert.match(await page.$eval('#guide', el => el.innerText), /across folders and archives/);
   await page.waitForSelector('#verify:enabled');
   await page.click('#verify');
   await page.waitForSelector('#guide .actions + #verification', { visible: true });
-  await see('Group 1 of 1');
-  await see('Estimating batch time');
-  await see('left in this batch');
+  await see('Comparing logical file');
+  await see('Estimating comparison time');
+  await see('left at current speed');
   assert.ok(await page.$eval('#meter', el => el.value > 0 && el.value < el.max));
   await see('Planning is blocked');
+  await see('2 verified matching sets');
   await page.waitForSelector('#verification', { hidden: true });
 
   const large = await fixture(t, { budgets: { initialResponseBytes: 128 }, reply: 'Automatic reply' });

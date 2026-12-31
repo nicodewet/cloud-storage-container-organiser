@@ -24,7 +24,7 @@ S3 listing → local inventory → measured facts ──────────
 
 Rules flag empty, system and temporary files, missing extensions, problematic characters, copy or version names such as `report (1)` and `_final`, root files, nesting beyond eight folders, folders with over 1,000 direct files and paths differing only by case or separators. These flags make no preservation decisions.
 
-## Duplicate evidence
+## CLI and chat tool duplicate evidence
 
 - **Suspected files** have equal nonzero sizes and either a matching nonempty ETag or the same basename with differing ETags. Multipart uploads and encryption make ETags unreliable as content hashes. Groups can overlap, so summing potential savings can double-count files.
 - **Suspected folders** have matching SHA-256 fingerprints of ordered relative paths, sizes and ETags across the listed trees. The algorithm skips markers and zero-total trees and suppresses nested groups when all parents already match. This compares metadata only. Folders remain unverified.
@@ -107,16 +107,38 @@ is written within the inventory quota. Restart checks report checksums,
 root identities and rebuilt totals. Resume skips completed roots.
 The coverage table for S3 objects stays separate from entry counts.
 
-### Analysis batches
+### Additional formats and global comparison
 
-The scan streams S3 pages to disk. Analysis reuses the existing deterministic
-tools on bounded consecutive batches. Chat can select a later batch with
-a fresh context. Bulk verification records completed file hashes against
-listed identities in the active batch, advances after each group and retains
-summary counts after retiring a batch. Interrupted reads restart with the
-listed ETag. A listing is a historical observation. It cannot establish
-that the source has stayed unchanged. Global comparisons and verification of migrated
-contents remain future work.
+The [format dispatcher](../src/formats.mjs) enumerates standalone archive
+candidates and unsupported archive entries in saved ZIP directories. It
+reopens the necessary ancestor chain, verifies its integrity and reads the
+selected member through the normal conditional S3 transport. A separate
+[Python process](../src/archive_reader.py) uses explicit read-only
+libarchive decoders and zlib. It receives only a name, depth and bounded
+input through stdin. The helper runs in isolated interpreter mode with a
+minimal environment. This is process separation, not an OS sandbox.
+It neither creates filesystem entries nor invokes external extractors.
+A private report retains entry order, parent references, paths, timestamps,
+sizes and SHA-256 digests. Failed containers retain a fixed issue code.
+
+The [global verifier](../src/global.mjs) reads every saved page and joins
+ordered reports to root identities. It uses expanded file size to rule out
+impossible matches, including across analysis batch boundaries. Same-size
+occurrences require matching SHA-256 digests. A private append-only journal
+binds successful hashes to the inventory fingerprint and occurrence.
+Matching standalone hashes from the earlier whole-object job can be reused.
+A ZIP object's digest never serves as a member digest. New range reads
+use the original ETag. Changes detected on reuse invalidate findings.
+
+The private match report links each occurrence to its root and entry
+ordinals. Ancestor positions identify folders and archive scopes. Shared
+counts use the minimum multiplicity of each digest in each pair, excluding
+ancestor comparisons. Scope equality covers file content only. Preserve
+all path, date and provenance evidence for later decisions. The browser
+renders bounded examples as text. Only aggregate verification counts go
+into subsequent chat instructions. Chat tools and CLI reports remain
+limited to their own inventory windows. Verification of migrated contents
+remains future work.
 
 The application handles long jobs outside the model loop. A pause,
 disconnect or cancellation interrupts active requests. Resume is explicit.
@@ -184,15 +206,11 @@ the harness retries them. An explicit output cap is reported separately from
 an agent limit. The backend distinguishes interrupted, cancelled, failed and
 empty runs using fixed categories and discards raw failure messages.
 
-During bulk verification, the server counts distinct pending candidates in
-the active inventory window and excludes cached hashes. It streams numeric
-progress through the existing job response, throttling byte updates within
-groups. The browser estimates batch time after three seconds from bytes
-hashed and in flight divided by elapsed batch time. Waiting for approval or
-15 seconds without updates suppresses the estimate. The meter measures
-data read, not evidence of a successful match. No extra S3 requests or model
-calls are needed. ZIP contents pass through the same streaming SHA-256
-reader as other files and are never expanded during verification.
+During verification the server sends logical candidate counts, cached
+hash counts and processed volume over the existing job response. The
+browser estimates remaining time after three seconds of progress.
+Approvals and stale updates suppress comparison estimates. A processed
+file may still be unresolved. Only the final evidence establishes matches.
 
 The server writes owner-only logs/web-*.jsonl with operation names, counters,
 outcomes and fixed error codes. No web report is written. Agent state and scratch

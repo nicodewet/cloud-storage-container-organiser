@@ -1,12 +1,14 @@
 // Random-access ZIP reader. Entry paths are metadata only, never local paths.
-import { inflateRaw } from 'node:zlib';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { createInflateRaw, inflateRaw } from 'node:zlib';
 import { promisify } from 'node:util';
 import { hint } from './inventory.mjs';
 
 const inflate = promisify(inflateRaw);
 const MiB = 1024 * 1024;
 const maxEntry = 32 * MiB;
-class ZipIssue extends Error {}
+export class ZipIssue extends Error {}
 function requireZip(ok, reason = 'malformed_zip') {
   if (!ok) throw new ZipIssue(reason);
 }
@@ -120,10 +122,16 @@ function parseEntry(b, p, start) {
 
 // Only selected payloads are read. Count failed attempts against the expansion budget too.
 export async function readEntry(entry, start, read, budget) {
-  const { path, offset, flags, method, size, compressed, crc } = entry;
+  const { method, size, compressed, crc } = entry;
   requireZip(!entry.issue && entry.type !== 'marker', entry.issue || 'directory_entry');
   requireZip(size <= maxEntry && compressed <= maxEntry && size <= budget.expanded, 'expansion_limit');
   budget.expanded -= size;
+  const pos = await dataStart(entry, start, read);
+  return decode(pos, compressed, method, size, crc, read);
+}
+
+async function dataStart(entry, start, read) {
+  const { path, offset, flags, method, size, compressed, crc } = entry;
   const header = await read(offset, 30);
   requireZip(header.readUInt32LE() === 0x04034b50 && header.readUInt16LE(6) === flags &&
     header.readUInt16LE(8) === method, 'local_header_mismatch');
@@ -134,6 +142,10 @@ export async function readEntry(entry, start, read, budget) {
     requireZip(header.readUInt32LE(14) === crc && [compressed, 0xffffffff].includes(header.readUInt32LE(18)) &&
       [size, 0xffffffff].includes(header.readUInt32LE(22)), 'local_header_mismatch');
   }
+  return pos;
+}
+
+async function decode(pos, compressed, method, size, crc, read) {
   const data = compressed ? await read(pos, compressed) : Buffer.alloc(0);
   let payload = data;
   if (method === 8) {
@@ -206,4 +218,63 @@ export async function inspectZip(root, read, signal, sensitive = () => false) {
     problem(err.message);
   }
   return { root: root.id, entries, summary };
+}
+
+// Reopen only the necessary ancestor chain from a private directory report.
+export async function openMember(entries, index, read, signal, budget) {
+  const parents = [];
+  let current = entries[index];
+  requireZip(current && (!current.issue || current.issue === 'unsupported_archive'));
+  while (current.parent !== null) {
+    current = entries[current.parent];
+    requireZip(current?.integrity === 'crc_checked' && parents.length < 4);
+    parents.unshift(current);
+  }
+  const depth = parents.length + 1;
+  // Consecutive members of one nested ZIP share the same verified buffer.
+  if (parents.length && budget.parent === parents.at(-1)) {
+    read = budget.reader;
+    parents.length = 0;
+  }
+  for (const parent of parents) {
+    signal.throwIfAborted();
+    const bytes = await readEntry(parent, parent.directoryOffset, read, budget);
+    read = async (start, length) => bytes.subarray(start, start + length);
+    budget.parent = parent;
+    budget.reader = read;
+  }
+  const entry = entries[index];
+  return { entry, read, depth };
+}
+
+export async function hashMember({ entry, read }, signal, progress) {
+  const start = await dataStart(entry, entry.directoryOffset, read);
+  requireZip(!entry.issue && [0, 8].includes(entry.method) && entry.size <= 200 * entry.compressed);
+  async function* chunks() {
+    for (let pos = 0; pos < entry.compressed; pos += 4 * MiB) {
+      signal.throwIfAborted();
+      yield await read(start + pos, Math.min(4 * MiB, entry.compressed - pos));
+    }
+  }
+  const input = Readable.from(chunks(), { highWaterMark: 1 });
+  const stream = entry.method ? createInflateRaw() : input;
+  if (stream !== input) input.on('error', error => stream.destroy(error)).pipe(stream);
+  const hash = createHash('sha256');
+  let size = 0, crc = -1;
+  try {
+    for await (const chunk of stream) {
+      signal.throwIfAborted();
+      size += chunk.length;
+      requireZip(size <= entry.size, 'invalid_size');
+      for (const byte of chunk) crc = table[(crc ^ byte) & 255] ^ (crc >>> 8);
+      hash.update(chunk);
+      progress(size);
+    }
+    requireZip(!entry.method || stream.bytesWritten === entry.compressed, 'invalid_deflate');
+    requireZip(size === entry.size && ((crc ^ -1) >>> 0) === entry.crc, 'integrity_failure');
+    return hash.digest('hex');
+  } catch (error) {
+    if (error.code?.startsWith('Z_')) throw new ZipIssue('invalid_deflate');
+    throw error;
+  } finally { input.destroy(); stream.destroy(); }
 }

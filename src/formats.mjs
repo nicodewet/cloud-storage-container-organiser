@@ -1,0 +1,99 @@
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { hint } from './inventory.mjs';
+import { GuardrailError } from './s3.mjs';
+import { openMember, readEntry, ZipIssue } from './zip.mjs';
+
+const apple = '/Library/Developer/CommandLineTools/usr/bin/python3';
+const python = process.platform === 'darwin' && existsSync(apple) ? apple : '/usr/bin/python3';
+const helper = fileURLToPath(new URL('./archive_reader.py', import.meta.url));
+const maxInput = 32 * 1024 ** 2;
+const issues = new Set(['malformed_archive','encrypted','archive_integrity_or_format','directory_limit',
+  'unsafe_path','depth_limit','archive_input_limit','expansion_limit','gzip_integrity_or_multiple_streams',
+  'unsupported_archive','decoder_unavailable','possible_package','special_entry','invalid_size','archive_integrity_or_encoding']);
+
+// Fail before paying for the first payload on hosts missing the decoder.
+export function checkDecoder(signal) {
+  return new Promise((resolve, reject) => {
+    execFile(python, ['-I', '-B', helper, '--check'], {
+      cwd: '/', env: { LANG: 'en_US.UTF-8' }, signal, timeout: 5000, maxBuffer: 65536,
+    }, err => err ? reject(new GuardrailError('archive_decoder_unavailable')) : resolve());
+  });
+}
+
+export async function decodeArchive(data, name, depth, signal, sensitive = () => false) {
+  signal.throwIfAborted();
+  if (data.length > maxInput) return { issue: 'archive_input_limit' };
+  const raw = await new Promise((resolve, reject) => {
+    const child = execFile(python, ['-I', '-B', helper], {
+      cwd: '/', env: { LANG: 'en_US.UTF-8' }, signal, timeout: 30000, killSignal: 'SIGKILL', maxBuffer: 6 * 1024 ** 2,
+    }, (err, stdout) => {
+      clearInterval(watch);
+      if (err) reject(new GuardrailError('archive_decoder_failed_or_limit'));
+      else resolve(stdout);
+    });
+    // Darwin does not enforce RLIMIT_AS. Monitor resident memory separately.
+    const watch = process.platform === 'darwin' ? setInterval(() => {
+      if (!child.pid || child.exitCode !== null) return;
+      execFile('/bin/ps', ['-o', 'rss=', '-p', String(child.pid)], { env: {}, timeout: 500 }, (err, rss) => {
+        if (child.exitCode === null && (err || Number(rss) > 512 * 1024)) child.kill('SIGKILL');
+      });
+    }, 250) : undefined;
+    child.stdin.on('error', () => {}); // Early decoder termination is handled above.
+    child.stdin.write(JSON.stringify({ name, depth }) + '\n');
+    child.stdin.end(data);
+  });
+  const result = JSON.parse(raw);
+  if (issues.has(result.issue)) return result;
+  if (!Array.isArray(result.entries) || result.entries.length > 10000) throw new GuardrailError('invalid_archive_result');
+  for (const [i, row] of result.entries.entries()) {
+    if (typeof row.path !== 'string' || sensitive(row.path) || /\p{C}/u.test(row.path)) return { issue: 'unsafe_metadata' };
+    if (!Number.isSafeInteger(row.size) || row.size < 0 ||
+        (row.parent !== null && !(Number.isInteger(row.parent) && row.parent >= 0 && row.parent < i)) ||
+        (!row.folder && !row.container && !/^[a-f0-9]{64}$/.test(row.hash))) throw new GuardrailError('invalid_archive_result');
+    row.type = hint({ key: row.path, size: row.size });
+  }
+  return result;
+}
+
+export function* sources(mission) {
+  let zip = 0;
+  for (let p = 0; p < mission.state.pages; p++) {
+    for (const root of mission.logicalPage(p)) {
+      const report = root.type === 'zip' ? mission.evidence('zip', zip++) : undefined;
+      if (report && report.root !== root.id) throw new GuardrailError('invalid_checkpoint');
+      yield { root, report };
+    }
+  }
+}
+
+export function* additional(mission) {
+  for (const { root, report } of sources(mission)) {
+    if (root.type === 'archive') yield { root, index: null };
+    if (report) for (const [index, entry] of report.entries.entries())
+      if (entry.issue === 'unsupported_archive') yield { root, index, report };
+  }
+}
+
+export async function inspectAdditional(item, read, signal, sensitive) {
+  const { root, index, report } = item;
+  let name = root.path, depth = 0, data;
+  try {
+    if (report) {
+      const budget = { expanded: 128 * 1024 ** 2 };
+      const member = await openMember(report.entries, index, read, signal, budget);
+      depth = member.depth;
+      name = member.entry.path;
+      data = await readEntry({ ...member.entry, issue: undefined }, member.entry.directoryOffset, member.read, budget);
+    } else {
+      if (!root.source.size || root.source.size > maxInput) return { issue: 'archive_input_limit' };
+      data = await read(0, root.source.size);
+    }
+    return await decodeArchive(data, name, depth, signal, sensitive);
+  } catch (err) {
+    if (err instanceof ZipIssue) return { issue: err.message };
+    if (err?.$metadata?.httpStatusCode === 403) return { issue: 'access_denied' };
+    throw err;
+  }
+}

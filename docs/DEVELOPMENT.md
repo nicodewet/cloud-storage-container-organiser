@@ -4,6 +4,11 @@
 
 Use Node.js 20.6 or later and npm. Node 20 works with the pinned AWS SDK. Its compatibility warning says SDK versions published after the first week of January 2027 will require Node 22 or later.
 
+For additional archive inspection and its tests, install the
+[local archive reader prerequisites](CONFIGURATION.md#additional-archive-formats).
+The reader has no pip dependencies. Run the focused synthetic tests with
+`node --test test/formats.test.mjs`.
+
 From the project root, run
 
 ```bash
