@@ -46,6 +46,27 @@ gaps remain visible as aggregate blockers. SPEC-007 is implemented for the
 available saved evidence model. Browser-specific explorer interaction has
 not yet been separately exercised in Firefox.
 
+## [SPEC-008](008-reorganisation-planning/spec.md) · Reorganisation planning
+
+An initial local planning slice is implemented. It accounts for saved
+logical occurrences, defaults to preserving content, validates proposed
+destination paths, detects normalized key collisions, and rejects exclusions
+without matching verified duplicate or confident classification evidence.
+The plan is stored with a checkpoint basis and rebuilt when evidence changes.
+The browser displays disposition counts, blockers and the first 100 editable
+mappings. It performs no storage writes.
+
+The focused synthetic planning integration test passes. The full suite was
+run, but its output was truncated before the final TAP summary. No cloud
+writes or live provider calls were made for planning.
+
+SPEC-008 remains **incomplete**. Planning does not yet implement configurable
+storage and migration cost estimates, agent-led contextual questions and
+answers, full editing beyond the first 100 visible mappings, comprehensive
+restart/invalidation and hostile-model tests, or complete SPEC-013 workflow
+integration. No acceptance criteria should be marked complete from this
+increment alone.
+
 ## [SPEC-004](004-archive-formats/spec.md) and [SPEC-005](005-global-duplicates/spec.md)
 
 Implemented in the guided web workflow. All 109 backend tests and the
@@ -336,7 +357,7 @@ scripted local model. See [reproduction instructions](../docs/DEVELOPMENT.md#loc
 
 ## Approved roadmap
 
-Identifiers are stable. SPEC-001 through SPEC-006 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
+Identifiers are stable. SPEC-001 through SPEC-008 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
 
 | ID | Outcome | Depends on |
 | --- | --- | --- |
@@ -348,7 +369,7 @@ Identifiers are stable. SPEC-001 through SPEC-006 and SPEC-013 have feature spec
 | [SPEC-005](005-global-duplicates/spec.md) | Global deterministic duplicate verification across standalone and nested files, archives, trees and backups. Identify partial overlap, unique content, context and potential savings | SPEC-002, SPEC-003 |
 | [SPEC-006](006-unnecessary-files/spec.md) | Configurable evidence-based unnecessary file classification across all logical files, with sidecar protection and uncertain cases for review | SPEC-002, SPEC-003 |
 | SPEC-007 | Search, filter and explore logical folders, archives, findings and unresolved evidence interactively | SPEC-001, SPEC-003, SPEC-005, SPEC-006 |
-| SPEC-008 | Iteratively plan preservation, exclusions and collision-free organisation with the user. Estimate costs and compressed source versus expanded destination sizes | SPEC-007 |
+| [SPEC-008](008-reorganisation-planning/spec.md) | Iteratively plan preservation, exclusions and collision-free organisation with the user. Estimate costs and compressed source versus expanded destination sizes | SPEC-007 |
 | SPEC-009 | Human- and machine-readable deterministic manifest accounting for every object, archive hierarchy, entry, mapping, exclusion and unresolved decision | SPEC-008 |
 | SPEC-010 | Human review and explicit approval bound to immutable manifest digest, source scope and destination. Block conflicts and unresolved decisions, invalidate changed approvals | SPEC-009 |
 | SPEC-011 | Separately permissioned, deterministic execution into a distinct, pre-provisioned bucket. Recheck approval and source identity, copy or recursively extract approved files, preserve metadata where practical and prevent overwrites. Support progress, cancellation and idempotent recovery | SPEC-010, SPEC-003 and applicable format readers |

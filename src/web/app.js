@@ -118,6 +118,30 @@ $('#exploreForm').addEventListener('submit', async event => {
 $('#exploreMore').addEventListener('click', async () => {
   try { await runExplore(explorePage + 1); } catch { $('#exploreStatus').textContent = 'Saved evidence changed. Search again to refresh results.'; }
 });
+$('#buildPlan').addEventListener('click', async () => {
+  try {
+    const result = await (await request('/plan', {revision, updates:[]})).json();
+    $('#planningStatus').textContent = `${result.totals.occurrences} occurrences accounted for · ${result.totals.preserve} retained · ${result.totals.excluded} excluded · ${gb(result.totals.destinationBytes)} estimated expanded destination size · ${result.ready ? 'Ready for manifest specification' : 'Planning blocked'}`;
+    $('#planningBlockers').replaceChildren();
+    for (const blocker of result.blockers) { const li = document.createElement('li'); li.textContent = blocker.code.replaceAll('_',' '); $('#planningBlockers').append(li); }
+    $('#planningItems').replaceChildren();
+    for (const item of result.items.slice(0,100)) {
+      const li=document.createElement('li');
+      const label=document.createElement('label'); label.textContent=item.sourcePath+' → ';
+      const path=document.createElement('input'); path.value=item.destinationPath; path.maxLength=1024; path.dataset.id=item.id; path.className='planPath'; label.append(path);
+      const disposition=document.createElement('select'); disposition.dataset.id=item.id; disposition.className='planDisposition';
+      for(const value of ['preserve','extract-preserve','exclude-duplicate','exclude-unnecessary','unresolved']){const option=document.createElement('option'); option.value=value; option.textContent=value; option.selected=value===item.disposition; disposition.append(option);}
+      li.append(label,disposition,document.createTextNode(` · ${item.size} bytes · ${item.evidence}`)); $('#planningItems').append(li);
+    }
+    $('#savePlan').hidden = false;
+  } catch { $('#planningStatus').textContent = 'Planning evidence is unavailable or stale. Complete the required investigation steps and retry.'; }
+});
+$('#savePlan').addEventListener('click', async () => {
+  const updates = Array.from(document.querySelectorAll('.planPath')).map(path => ({id:path.dataset.id,destinationPath:path.value,
+    disposition:document.querySelector(`.planDisposition[data-id="${path.dataset.id}"]`).value}));
+  try { await (await request('/plan',{revision,updates})).json(); $('#buildPlan').click(); }
+  catch { $('#planningStatus').textContent='Planning changes were rejected. Check destination paths and evidence-supported exclusions.'; }
+});
 const number = value => value.toLocaleString('en-US', { maximumFractionDigits: 6 });
 const gb = bytes => bytes > 0 && bytes < 1000 ? '<0.000001 GB' : number(bytes / 1e9) + ' GB';
 let limits;

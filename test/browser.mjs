@@ -152,6 +152,10 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await see('uncertain');
   await see('rule temporary');
   assert.equal(guided.requests.length, 1);
+  await page.click('#buildPlan');
+  await see('Planning blocked');
+  await see('uncertain classification requires resolution');
+  await page.waitForSelector('#planningItems input');
   await see('2 verified matching sets');
   await see('6 completed · 0 remaining · 0 failed');
   assert.ok(await page.$('#guide #comparisonCounts'));

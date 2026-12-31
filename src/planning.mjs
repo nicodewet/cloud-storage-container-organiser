@@ -1,0 +1,111 @@
+import { createHash } from 'node:crypto';
+import { logicalInventory } from './global.mjs';
+import { GuardrailError } from './s3.mjs';
+
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const blocker = reason => ({ code: reason });
+
+function evidenceBlockers(state) {
+  const out = [];
+  if (!state.complete) out.push(blocker('scan_incomplete'));
+  if (!state.assessment) out.push(blocker('assessment_missing'));
+  if (state.stale) out.push(blocker('source_stale'));
+  const zipCount = state.types?.zip?.count ?? 0;
+  if ((state.zip?.done ?? 0) < zipCount) out.push(blocker('zip_inspection_incomplete'));
+  const extra = (state.types?.archive?.count ?? 0) + (state.zip?.issues?.unsupported_archive ?? 0);
+  if ((state.formats?.done ?? 0) < extra) out.push(blocker('additional_archive_inspection_incomplete'));
+  if (!state.global) out.push(blocker('duplicate_verification_missing'));
+  if (!state.classification) out.push(blocker('classification_missing'));
+  if (state.global?.incomplete) out.push(blocker('duplicate_coverage_incomplete'));
+  if (state.classification?.incomplete) out.push(blocker('classification_coverage_incomplete'));
+  return out;
+}
+
+export function makePlan(mission, options = {}) {
+  if (!mission || mission.state.stale) throw new GuardrailError('planning_evidence_unavailable');
+  const state = mission.state;
+  const blockers = evidenceBlockers(state);
+  if ((state.classification?.totals?.review?.count ?? 0) > 0) blockers.push(blocker('uncertain_classification_requires_resolution'));
+  if ((state.global?.unknown ?? 0) > 0) blockers.push(blocker('duplicate_candidates_unverified'));
+  const existing = mission.planningRecord?.();
+  const inventory = logicalInventory(mission);
+  const saved = existing?.items ?? {};
+  const items = inventory.map(file => {
+    const id = file.key;
+    const prior = saved[id];
+    return { id, sourcePath: file.parts.join('/'), ancestry: file.parts.slice(0, -1),
+      size: file.size, sourceType: file.root.type, archived: file.parts.length > 1,
+      metadata: { modified: file.modified ?? file.root.source?.modified ?? null,
+        storageClass: file.root.source?.storageClass ?? null },
+      destinationPath: prior?.destinationPath ?? file.parts.join('/'),
+      disposition: prior?.disposition ?? (file.parts.length > 1 ? 'extract-preserve' : 'preserve'),
+      rationale: prior?.rationale ?? 'Preserve by default until supported evidence and user context justify a change.',
+      evidence: file.hash ? 'verified-content-hash' : 'inventory-metadata' };
+  });
+  const updates = options.updates ?? [];
+  if (!Array.isArray(updates) || updates.length > 100 || updates.some(u => !u || typeof u !== 'object' ||
+      Object.keys(u).some(k => !['id','destinationPath','disposition','rationale'].includes(k)) ||
+      typeof u.id !== 'string' || !/^[a-f0-9]{64}$/.test(u.id))) throw new GuardrailError('invalid_plan_update');
+  for (const update of updates) {
+    const item = items.find(row => row.id === update.id);
+    if (!item) throw new GuardrailError('unknown_plan_occurrence');
+    if (update.destinationPath !== undefined) {
+      if (typeof update.destinationPath !== 'string' || !update.destinationPath || update.destinationPath.length > 1024 ||
+          update.destinationPath.startsWith('/') || update.destinationPath.includes('\\') ||
+          update.destinationPath.split('/').some(part => !part || part === '.' || part === '..') || /[\p{C}]/u.test(update.destinationPath))
+        throw new GuardrailError('invalid_destination_key');
+      item.destinationPath = update.destinationPath;
+    }
+    if (update.disposition !== undefined) {
+      if (!['preserve','extract-preserve','exclude-duplicate','exclude-unnecessary','unresolved'].includes(update.disposition))
+        throw new GuardrailError('invalid_plan_disposition');
+      if (update.disposition === 'exclude-duplicate' && (!state.global || !fileVerifiedDuplicate(mission, item.id)))
+        throw new GuardrailError('duplicate_exclusion_unverified');
+      if (update.disposition === 'exclude-unnecessary' && !fileClassifiedUnnecessary(mission, item.id))
+        throw new GuardrailError('unnecessary_exclusion_unverified');
+      item.disposition = update.disposition;
+    }
+    if (update.rationale !== undefined) {
+      if (typeof update.rationale !== 'string' || update.rationale.length > 1000 || /[\p{C}]/u.test(update.rationale))
+        throw new GuardrailError('invalid_plan_rationale');
+      item.rationale = update.rationale;
+    }
+  }
+  const keys = new Map();
+  for (const item of items) if (!item.disposition.startsWith('exclude-') && item.disposition !== 'unresolved') {
+    const normalized = item.destinationPath.normalize('NFC').toLocaleLowerCase('en');
+    keys.set(normalized, [...(keys.get(normalized) ?? []), item.id]);
+  }
+  const conflicts = [...keys.values()].filter(ids => ids.length > 1);
+  if (state.global) {
+    const byRef = new Map(inventory.map(file => [JSON.stringify(file.ref), file.key]));
+    for (const group of mission.globalReport().groups) {
+      const ids = group[1].map(ref => byRef.get(JSON.stringify(ref))).filter(Boolean);
+      const retained = ids.some(id => !items.find(item => item.id === id)?.disposition.startsWith('exclude-'));
+      if (!retained && ids.length) blockers.push(blocker('duplicate_set_without_retained_copy'));
+    }
+  }
+  const bytes = items.filter(item => !item.disposition.startsWith('exclude-') && item.disposition !== 'unresolved')
+    .reduce((sum,item) => sum + item.size, 0);
+  if (!Number.isSafeInteger(bytes)) throw new GuardrailError('planning_size_limit');
+  if (conflicts.length) blockers.push(blocker('destination_key_conflicts'));
+  if (items.some(item => item.disposition === 'unresolved')) blockers.push(blocker('unresolved_dispositions'));
+  const plan = { version: 1, items: Object.fromEntries(items.map(({id,...item}) => [id,item])),
+    conflicts, totals: { occurrences: items.length, preserve: items.filter(i => ['preserve','extract-preserve'].includes(i.disposition)).length,
+      excluded: items.filter(i => i.disposition.startsWith('exclude-')).length, unresolved: items.filter(i => i.disposition === 'unresolved').length,
+      destinationBytes: bytes, sourceBytes: state.bytes }, blockers, complete: items.length === inventory.length,
+    ready: items.length === inventory.length && blockers.length === 0, basis: digest([state.fingerprint,state.global,state.classification,state.formats,state.zip]) };
+  mission.savePlanning(plan);
+  return { ...plan, items: items.map(({id,...item}) => ({id,...item})) };
+}
+
+function fileVerifiedDuplicate(mission, id) {
+  const report = mission.globalReport();
+  const file = logicalInventory(mission).find(row => row.key === id);
+  return Boolean(file && report.groups.some(group => group[1].some(ref => JSON.stringify(ref) === JSON.stringify(file.ref))));
+}
+function fileClassifiedUnnecessary(mission, id) {
+  const file = logicalInventory(mission).find(row => row.key === id);
+  if (!file) return false;
+  return (mission.classificationRows().system ?? []).some(row => JSON.stringify(row.ref) === JSON.stringify(file.ref));
+}

@@ -214,6 +214,28 @@ export function openMission(root, scope, limits) {
     if (report.basis !== state.fingerprint || digest(report.summary) !== digest(state.global)) invalid();
     return report;
   }
+  function planningRecord() {
+    if (!state.planning) return null;
+    const record = read('planning');
+    if (digest(record.plan) !== digest(state.planning)) invalid();
+    if (record.basis !== digest([state.fingerprint, state.global, state.classification, state.formats, state.zip])) {
+      state.disk -= Buffer.byteLength(JSON.stringify(record)) + 256;
+      delete state.planning;
+      save();
+      unlinkSync(join(dir, 'planning'));
+      return null;
+    }
+    return record.plan;
+  }
+  function savePlanning(plan) {
+    if (failed || state.stale || !state.complete) invalid();
+    const basis = digest([state.fingerprint, state.global, state.classification, state.formats, state.zip]);
+    const record = { basis, plan };
+    if (state.planning) state.disk -= Buffer.byteLength(JSON.stringify(read('planning'))) + 256;
+    storeEvidence('planning', record);
+    state.planning = plan;
+    save();
+  }
   function finishClassification(report) {
     const previous = state.classificationSlot;
     const slot = previous === 1 ? 0 : 1;
@@ -364,7 +386,7 @@ export function openMission(root, scope, limits) {
     state.nextGroup = index + 1;
     save();
   }
-  return { classificationRows, globalReport, finishClassification, reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
+  return { classificationRows, globalReport, planningRecord, savePlanning, finishClassification, reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
     get recheck() { return recheck; },
     checked() { recheck = false; },
     invalidate() {

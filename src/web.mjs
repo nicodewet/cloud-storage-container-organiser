@@ -14,6 +14,7 @@ import { boundedBody, checkAccess } from './provider.mjs';
 import { investigation } from './investigation.mjs';
 import { downloadRates } from './download-approval.mjs';
 import { explore, inspectOccurrence } from './explorer.mjs';
+import { makePlan } from './planning.mjs';
 
 const assets = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css']]
   .map(([path, file], i) => [path, { type: ['text/html', 'text/javascript', 'text/css'][i],
@@ -144,6 +145,11 @@ export async function startWeb(options) {
       if (req.url === '/explore-detail') {
         if (!chat || input.revision !== revision || Object.keys(input).length !== 2) return deny(400);
         return res.end(JSON.stringify(inspectOccurrence(mission, input.id)));
+      }
+      if (req.url === '/plan') {
+        if (!chat || input.revision !== revision || !mission || Object.keys(input).some(key => !['revision','updates'].includes(key))) return deny(409);
+        try { return res.end(JSON.stringify(makePlan(mission, { updates: input.updates ?? [] }))); }
+        catch { return deny(400); }
       }
       if (req.url === '/retry' && chat && warning && !retried && revision && input.revision === revision && Object.keys(input).length === 1) {
         retried = true;
