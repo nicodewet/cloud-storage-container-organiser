@@ -32,7 +32,8 @@ Follow [AWS setup](AWS-SETUP.md) to create or check the role. Recheck its policy
 Configure two different existing general-purpose S3 buckets. The app never
 creates them. Keep the source role read-only. It needs scoped source access
 and permission to list the destination bucket for a zero-key startup check.
-See [AWS setup](AWS-SETUP.md). No destination object access is required.
+See [AWS setup](AWS-SETUP.md). Destination object access is not needed for
+investigation; execution uses the separately configured role below.
 
 | Web setting | Meaning |
 | --- | --- |
@@ -40,6 +41,7 @@ See [AWS setup](AWS-SETUP.md). No destination object access is required.
 | `S3_DESTINATION_REGION` | Defaults to `AWS_REGION` |
 | `S3_SOURCE_OWNER` | Expected 12-digit AWS account ID, defaults to the assessor role account |
 | `S3_DESTINATION_OWNER` | Expected account ID, defaults to the source owner |
+| `DESTINATION_EXECUTOR_ROLE_ARN` | Optional, separate role used only after explicit manifest approval. Its temporary session is narrowed to one approved destination key at a time. |
 
 Both checks run before the provider probe or browser server. Check region,
 ownership, role assumption and listing permissions if startup fails.

@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/app.js"></script>
 <main>
-<header><b>Storage investigator</b><small>Read only</small></header>
+<header><b>Storage investigator</b><small>Migration runs only after exact manifest approval</small></header>
 <form id="login">
 <h1>Connect to your local session</h1>
 <label for="code">Enter the private access code from your terminal.</label>
@@ -88,6 +88,22 @@
 <button id="declineManifest" type="button">Do not approve</button>
 <p id="approvalStatus" role="status"></p>
 </section>
+<section id="migrationExecution" hidden aria-labelledby="migrationExecutionTitle">
+<h3 id="migrationExecutionTitle">Migration execution</h3>
+<p id="migrationStatus" role="status"></p>
+<p id="migrationCounts"></p>
+<button id="startMigration" type="button">Start or resume approved migration</button>
+<button id="pauseMigration" type="button" hidden>Pause after current operation</button>
+<button id="cancelMigration" type="button" hidden>Cancel migration</button>
+</section>
+<section id="reconciliation" hidden aria-labelledby="reconciliationTitle">
+<h3 id="reconciliationTitle">Destination verification</h3>
+<p id="reconciliationStatus" role="status"></p>
+<p id="reconciliationCounts"></p>
+<button id="startReconciliation" type="button">Verify destination and exclusions</button>
+<button id="pauseReconciliation" type="button" hidden>Pause verification</button>
+<button id="cancelReconciliation" type="button" hidden>Cancel verification</button>
+</section>
 <button id="recheck" type="button" hidden>Recheck saved source before approval</button>
 </section>
 <strong id="inventory"></strong>
@@ -151,7 +167,7 @@
 <button id="pause">Pause</button>
 <button id="cancel">Cancel</button>
 </div>
-<details><summary>Session usage and limits</summary>
+<details id="usageDetails"><summary>Session usage and limits</summary>
 <p>Reserved or used / limit. Sizes use decimal GB. Reservations include failed attempts and may exceed billed usage.</p>
 <dl id="usage"></dl>
 </details>

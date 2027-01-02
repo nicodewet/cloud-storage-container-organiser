@@ -105,7 +105,7 @@ export class ReadOnlyBucket {
   usage = { s3Requests: 0, downloadedBytes: 0 };
 
   // `credentials` and `transport` are replaced only by tests.
-  constructor(scope, limits, audit, { credentials, transport, web, probe = false } = {}) {
+  constructor(scope, limits, audit, { credentials, masterCredentials, transport, web, probe = false } = {}) {
     this.#web = web; this.#scope = scope; this.#limits = limits; this.#audit = audit;
     const charge = operation => {
       web?.checkTime();
@@ -121,7 +121,7 @@ export class ReadOnlyBucket {
     const policy = accessPolicy(scope);
     if (probe) policy.Statement = policy.Statement.filter(statement => statement.Action === 's3:ListBucket');
     const assume = fromTemporaryCredentials({
-      masterCredentials: web?.source,
+      masterCredentials: web?.source ?? masterCredentials,
       clientConfig: { region: scope.region, ...(web && {
         endpoint: 'https://sts.' + scope.region + '.amazonaws.com',
         requestHandler: {
@@ -276,6 +276,27 @@ export class ReadOnlyBucket {
   /** Streams an object through SHA-256. Only the digest leaves this method. */
   async sha256(object, signal, onBytes) {
     return this.#retry('GetObject', signal, () => this.#sha256(object, signal, onBytes));
+  }
+
+  /** Opens one source object with its saved ETag condition and metered read budget. */
+  async stream(object, signal) {
+    if (!object?.etag || !Number.isSafeInteger(object.size) || object.size < 0 ||
+        typeof object.key !== 'string' || !object.key.startsWith(this.#scope.prefix))
+      throw new GuardrailError('source_identity_unavailable');
+    return this.#retry('GetObject', signal, async () => {
+      signal.throwIfAborted();
+      if ((!this.#web?.reserveDownload || this.usage.s3Requests >= this.#limits.maxS3Requests) &&
+          this.usage.downloadedBytes + object.size > this.#limits.maxDownloadBytes)
+        throw new GuardrailError('download_budget_exhausted');
+      const response = await this.#download.run(object, () => this.#client.send(new GetObjectCommand({
+        Bucket: this.#scope.bucket, Key: object.key, ExpectedBucketOwner: this.#scope.owner, IfMatch: object.etag,
+      }), { abortSignal: signal }));
+      if (response.ETag !== object.etag || response.ContentLength !== object.size || !response.Body) {
+        response.Body?.destroy?.();
+        throw new GuardrailError('source_identity_changed');
+      }
+      return response.Body;
+    });
   }
   async #sha256(object, signal, onBytes) {
     // Reserve the full size up front, so a failed download still uses up budget.

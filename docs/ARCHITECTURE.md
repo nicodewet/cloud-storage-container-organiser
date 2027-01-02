@@ -59,9 +59,13 @@ findings and prompts a rescan. Concurrent source changes remain possible.
 
 The server exposes authenticated plan, manifest review and manifest approval
 routes. Approval binds a durable private record to one current manifest, plan
-and source/destination scope. It does not execute migration. Completion still
-requires trusted downstream reconciliation records for the same scope,
-destination and manifest. Only tests supply simulated reconciliation records.
+and source/destination scope. It does not execute migration. SPEC-012 then
+lists the full destination bucket through a temporary list-only session and
+hashes only exact manifest keys through exact-key read sessions. It requires
+the destination key set to match the approved writes and binds its checksummed
+result to the manifest, approval and terminal execution journal. A restart
+requires source recheck and a fresh destination reconciliation before the UI
+can show verified completion.
 
 ## Persistent investigation
 
@@ -122,6 +126,26 @@ do not perform destination requests or execute migration. Cost estimates use
 the configured illustrative source read, retrieval, transfer, request and
 destination storage assumptions; unresolved dispositions keep the estimate
 incomplete.
+
+SPEC-011 connects an authenticated start, status, pause and cancel workflow to
+the deterministic [migration executor](../src/migration.mjs). The executor
+revalidates the durable approval before each operation, checkpoints a private
+checksummed journal, checks existing objects by size and SHA-256, and uses a
+separate destination role with one exact manifest key per temporary session.
+The destination transport allows exact-key GET/HEAD and conditional PUT only.
+Standalone files and recursively inspected ZIP members stream through bounded
+read and write paths. Restart marks interrupted work for source recheck before
+approval can be reused.
+
+Conditional PUT is limited to 5 GB per object and 500 GB of planned output
+per run. Destination reads, writes and requests are capped in the adapter.
+Each run also has a six-hour deadline; it aborts adapter work and checkpoints
+an incomplete `migration_time_limit` failure when exceeded. Archive decoding
+and selected-member extraction are bounded by the existing 32 MiB input and
+output caps, decoder timeout and memory guard.
+Execution reaches `ready_for_verification`. SPEC-012 owns post-migration
+reconciliation and verified completion. No live migration or IAM change has
+been performed.
 
 ### ZIP inspection
 

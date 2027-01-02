@@ -34,10 +34,10 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   await connect(f);
   await see('s3://demo-bucket/team/');
   await see('fixture may receive');
-  await page.click('section > details summary');
+  await page.click('#usageDetails > summary');
   await see('0 GB / 1,000 GB');
   await see('0 GB / 1,100 GB');
-  await page.click('section > details summary');
+  await page.click('#usageDetails > summary');
   assert.equal(f.bodies.length, 0);
   await ask('MARKER count photos');
   await see('Listing current objects');
@@ -172,7 +172,7 @@ test('Firefox local conversation', { timeout: 60000 }, async t => {
   const priced = await fixture(t, { calls: [verify], budgets: { maxDownloadBytes: content.length },
     objects: ['one/a', 'two/a'].map(name => ({ name, size: content.length })) });
   await connect(priced);
-  await page.click('section > details summary');
+  await page.click('#usageDetails > summary');
   await see('Total transfer');
   await see('1,100 GB');
   assert.doesNotMatch(await page.$eval('#usage', el => el.innerText), /Bytes|524288000/);

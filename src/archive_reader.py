@@ -38,6 +38,9 @@ error = function('error_string', string, ptr)
 rows = []
 remaining = 128 * MIB
 names = 0
+extract_target = None
+extract_path = None
+extract_found = False
 
 
 class Issue(Exception):
@@ -153,6 +156,7 @@ def record(path, parent, size, modified):
 
 
 def file(path, data, parent, depth, index=None):
+    global extract_found
     if index is None:
         index = record(path, parent, len(data), None)
     if path.lower().endswith(('.zip', '.zip64', '.tar', '.gz', '.tgz', '.rar', '.7z', '.bz2', '.xz', '.zst', '.txz', '.tbz2')):
@@ -160,6 +164,10 @@ def file(path, data, parent, depth, index=None):
         visit(data, index, depth + 1, path)
     else:
         rows[index]['hash'] = hashlib.sha256(data).hexdigest()
+        if extract_target == index:
+            with open(extract_path, 'xb') as out:
+                out.write(data)
+            extract_found = True
 
 
 def visit(data, parent, depth, path):
@@ -255,12 +263,30 @@ if sys.argv[1:] == ['--check']:
         function('read_support_format_' + fmt, integer, ptr)
     sys.exit(0)
 
+extract_mode = len(sys.argv) == 4 and sys.argv[1] == '--extract'
+if extract_mode:
+    try:
+        extract_target = int(sys.argv[2])
+        extract_path = sys.argv[3]
+        require(0 <= extract_target < 10000 and extract_path.startswith('/'), 'invalid_size')
+    except (ValueError, Issue):
+        sys.exit(2)
+
 
 try:
     header = json.loads(sys.stdin.buffer.readline(8192))
     visit(sys.stdin.buffer.read(32 * MIB + 1), None, header['depth'], header['name'])
-    print(json.dumps(dict(entries=rows), ensure_ascii=False))
+    if extract_mode:
+        require(extract_found, 'archive_entry_missing')
+    else:
+        print(json.dumps(dict(entries=rows), ensure_ascii=False))
 except Issue as ex:
+    if extract_mode:
+        print(str(ex), file=sys.stderr)
+        sys.exit(2)
     print(json.dumps(dict(issue=str(ex))))
 except (UnicodeError, zlib.error, MemoryError):
+    if extract_mode:
+        print('archive_integrity_or_encoding', file=sys.stderr)
+        sys.exit(2)
     print('{"issue":"archive_integrity_or_encoding"}')

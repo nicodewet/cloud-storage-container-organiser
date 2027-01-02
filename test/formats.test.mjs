@@ -6,7 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { decodeArchive } from '../src/formats.mjs';
+import { decodeArchive, extractArchiveMember } from '../src/formats.mjs';
 import { compare } from '../src/global.mjs';
 import { fixture, overview } from './fixture.mjs';
 import { zip } from './zip-fixture.mjs';
@@ -44,6 +44,17 @@ test('TAR, gzip, TAR.GZ, RAR and 7z share hashes and preserve nested ancestry', 
   assert.equal(nested.entries[1].hash, digest('synthetic'));
   const pkg = await decode(tar('a.docx', zip([{ name: 'word/content.xml' }])), 'x.tar');
   assert.equal(pkg.entries.length, 1);
+});
+
+test('selected sequential archive member extraction writes only to a private temporary file', async t => {
+  const archive=tar('folder/selected.txt','preserved payload');
+  const report=await decode(archive,'backup.tar');
+  assert.equal(report.entries[0].hash,digest('preserved payload'));
+  const selected=await extractArchiveMember(archive,'backup.tar',0,0,new AbortController().signal);
+  t.after(()=>selected.cleanup());
+  const chunks=[]; for await(const chunk of selected.stream) chunks.push(chunk);
+  assert.equal(selected.size,Buffer.byteLength('preserved payload'));
+  assert.equal(Buffer.concat(chunks).toString(),'preserved payload');
 });
 
 test('untrusted sequential input fails closed on traversal, links, malformed data and limits', async () => {

@@ -278,3 +278,37 @@ export async function hashMember({ entry, read }, signal, progress) {
     throw error;
   } finally { input.destroy(); stream.destroy(); }
 }
+
+// Stream an approved leaf member with the same size, compression and CRC checks
+// as hashMember. Ancestor ZIPs are reopened through openMember and remain bounded
+// by the saved inspection budget.
+export function streamMember({ entry, read }, signal) {
+  return Readable.from((async function* () {
+    const start = await dataStart(entry, entry.directoryOffset, read);
+    requireZip(!entry.issue && [0, 8].includes(entry.method) && entry.size <= 200 * entry.compressed,
+      'archive_entry_not_extractable');
+    async function* compressedChunks() {
+      for (let pos = 0; pos < entry.compressed; pos += 4 * MiB) {
+        signal.throwIfAborted();
+        yield await read(start + pos, Math.min(4 * MiB, entry.compressed - pos));
+      }
+    }
+    const input = Readable.from(compressedChunks(), { highWaterMark: 1 });
+    const output = entry.method ? input.pipe(createInflateRaw()) : input;
+    let size = 0, crc = -1;
+    try {
+      for await (const chunk of output) {
+        signal.throwIfAborted();
+        size += chunk.length;
+        requireZip(size <= entry.size, 'invalid_size');
+        for (const byte of chunk) crc = table[(crc ^ byte) & 255] ^ (crc >>> 8);
+        yield chunk;
+      }
+      requireZip(!entry.method || output.bytesWritten === entry.compressed, 'invalid_deflate');
+      requireZip(size === entry.size && ((crc ^ -1) >>> 0) === entry.crc, 'integrity_failure');
+    } catch (error) {
+      if (error.code?.startsWith('Z_')) throw new ZipIssue('invalid_deflate');
+      throw error;
+    } finally { input.destroy(); output.destroy(); }
+  })(), { highWaterMark: 1 });
+}

@@ -46,10 +46,30 @@ npm run --silent scan -- --print-policy
 The command prints JSON locally without contacting AWS. It grants `s3:ListBucket` on the bucket and `s3:GetObject` on matching objects. A nonempty prefix restricts listing through `s3:prefix` and narrows the object ARN. This is the source investigation policy. It does not include the web
 destination check. For web use, confirm with the AWS administrator that
 the role also has `s3:ListBucket` on the exact destination bucket ARN.
-No destination object permissions or writes are needed. Each startup
-check assumes a separate list-only session scoped to one bucket. The
-agent's investigation session remains restricted to the source. The
-application does not grant permissions or provision either bucket.
+Startup still assumes separate list-only sessions for the source and
+destination. The investigation session remains restricted to the source.
+Execution needs a separate destination role; see below. The application does
+not grant permissions or provision either bucket.
+
+## Destination executor role
+
+Do not grant destination object permissions until the SPEC-011 execution path
+has been reviewed for your environment. When ready, configure a separate
+`DESTINATION_EXECUTOR_ROLE_ARN`. Its trust policy should name the same local
+principal allowed to assume the assessor role. Its identity policy should
+allow `s3:ListBucket` on the exact destination bucket ARN and `s3:GetObject`
+and `s3:PutObject` on the destination bucket's object ARN
+(`arn:aws:s3:::DESTINATION_BUCKET/*`). Do not grant delete, ACL, tagging,
+bucket-management or IAM permissions. The listing permission is used only for
+SPEC-012's full destination inventory check.
+
+At execution, the application assumes this role with a session policy limited
+to one exact manifest key. The final S3 HTTP request check independently
+restricts methods, region, bucket and key; writes use `If-None-Match: *` and
+cannot replace an existing object. Verification assumes a separate list-only
+session for full-bucket inventory, then exact-key read sessions to hash each
+approved destination object. The existing source role remains read only. No
+role or policy is created or modified by the application.
 
 ## 3. Create the role
 

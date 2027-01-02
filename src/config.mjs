@@ -21,6 +21,7 @@ export function loadConfig(env = process.env) {
     prefix: env.S3_PREFIX ?? '',
     region: need('AWS_REGION'),
     roleArn: need('ASSESSOR_ROLE_ARN'),
+    ...(env.DESTINATION_EXECUTOR_ROLE_ARN && { destinationRoleArn:env.DESTINATION_EXECUTOR_ROLE_ARN }),
   };
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(config.bucket)) throw new Error('S3_BUCKET is not a valid bucket name.');
   // Without the trailing slash, "photos" would also match "photos-private/".
@@ -28,6 +29,8 @@ export function loadConfig(env = process.env) {
   // These characters are wildcards or variables in IAM policies and would widen the scope.
   if (/[*?$]/.test(config.prefix)) throw new Error('S3_PREFIX must not contain *, ? or $.');
   if (!/^arn:aws:iam::\d{12}:role\/.+/.test(config.roleArn)) throw new Error('ASSESSOR_ROLE_ARN is not an IAM role ARN.');
+  if (config.destinationRoleArn && (!/^arn:aws:iam::\d{12}:role\/.+/.test(config.destinationRoleArn) || config.destinationRoleArn === config.roleArn))
+    throw new Error('DESTINATION_EXECUTOR_ROLE_ARN must name a separate IAM role.');
   return config;
 }
 

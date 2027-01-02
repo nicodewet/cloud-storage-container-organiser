@@ -7,6 +7,9 @@ import { hint, inventoryTotals, rootRecord } from './inventory.mjs';
 import { GuardrailError } from './s3.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const stable=value=>Array.isArray(value)?value.map(stable):value&&typeof value==='object'
+  ?Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])])):value;
+const same=(a,b)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
 const invalid = () => { throw new GuardrailError('invalid_checkpoint'); };
 const integer = n => Number.isSafeInteger(n) && n >= 0;
 
@@ -117,6 +120,8 @@ export function openMission(root, scope, limits, audit = () => {}) {
       if (recheck) safe.approval = { ...state.approval, status: 'requires_recheck' };
       else { currentApproval(); safe.approval = state.approval; }
     }
+    if (state.migration && !recheck) safe.migration = currentMigration()?.journal?.summary ?? state.migration;
+    if (state.reconciliation && !recheck) safe.reconciliation = currentReconciliation()?.journal?.result ?? state.reconciliation;
     if (state.stale) {
       delete safe.zip;
       delete safe.formats;
@@ -128,7 +133,21 @@ export function openMission(root, scope, limits, audit = () => {}) {
       const { examples, treeExamples } = read('matches');
       safe.matches = { examples, treeExamples };
     }
-    return { ...safe, recheck, destination: scope.destination, ...workflowSummary({ ...state, approval:safe.approval }),
+    const manifest=state.manifest&&!recheck?currentManifest(planningRecord()&&digest(planningRecord())):null;
+    const approval=state.approval&&!recheck?currentApproval():null;
+    const reconciliation=state.reconciliation&&!recheck?currentReconciliation()?.journal?.result:null;
+    const downstream=manifest&&approval?{
+      scope:manifest.scope,destination:scope.destination,
+      manifest:{digest:manifest.digest,scope:manifest.scope,destination:scope.destination,sourceCurrent:!state.stale,
+        accounted:true,unresolved:manifest.totals.unresolved??0,
+        unresolvedArchives:(manifest.gaps??[]).filter(row=>row.stage==='zip'||row.stage==='formats').reduce((sum,row)=>sum+row.count,0),
+        conflicts:planningRecord()?.conflicts?.length??0},
+      approval:{digest:manifest.digest,scope:manifest.scope,destination:scope.destination,explicit:true,current:true},
+      reconciliation:reconciliation?{...reconciliation,current:reconciliation.status==='verified'&&
+        same(reconciliation.scope,manifest.scope)&&reconciliation.digest===manifest.digest}:null,
+    }:undefined;
+    return { ...safe, recheck, destination: scope.destination,
+      ...workflowSummary({ ...state, approval:safe.approval, migration:safe.migration }, downstream),
       assessment: assessment?.text };
   }
   function append(objects, token, complete) {
@@ -248,6 +267,7 @@ export function openMission(root, scope, limits, audit = () => {}) {
     }
     delete state.planning;
     delete state.manifest;
+    clearReconciliation();
     save();
   }
   function savePlanning(plan) {
@@ -287,6 +307,7 @@ export function openMission(root, scope, limits, audit = () => {}) {
   function invalidateApproval(reason) {
     if (state.approval?.status !== 'approved') return null;
     state.approval = { ...state.approval, status:'invalidated', reason, invalidatedAt:Date.now() };
+    clearReconciliation();
     save();
     audit('migration_approval_invalidated',{id:state.approval.id,digest:state.approval.manifestDigest,reason});
     return state.approval;
@@ -316,6 +337,65 @@ export function openMission(root, scope, limits, audit = () => {}) {
       invalidateApproval('approval_binding_changed');
       return null;
     }
+    return record;
+  }
+  function currentMigration() {
+    const meta = state.migration;
+    if (!meta) return null;
+    const record = read('migration-current');
+    if (!record || !integer(record.version) || record.version < meta.version ||
+        typeof record.digest !== 'string' || digest(record.journal) !== record.digest ||
+        (record.version === meta.version && record.digest !== meta.digest) ||
+        record.journal?.binding?.digest !== state.manifest?.digest ||
+        record.journal?.binding?.approvalId !== state.approval?.id) invalid();
+    if (record.version > meta.version) {
+      state.migration = { version:record.version, digest:record.digest, status:record.journal.status ?? 'running' };
+      save();
+    }
+    return record;
+  }
+  function saveMigration(journal) {
+    if (failed || recheck || state.stale || !currentApproval() || !journal ||
+        journal.binding?.digest !== state.manifest?.digest || journal.binding?.approvalId !== state.approval?.id) invalid();
+    const version = (state.migration?.version ?? 0) + 1;
+    const record = { version, journal, digest: digest(journal) };
+    clearReconciliation();
+    write('migration-current', record);
+    state.migration = { version, digest: record.digest, status: journal.status ?? 'running' };
+    save();
+    return record;
+  }
+  function clearReconciliation() {
+    if (existsSync(join(dir,'reconciliation-current'))) unlinkSync(join(dir,'reconciliation-current'));
+    delete state.reconciliation;
+  }
+  function currentReconciliation() {
+    const meta=state.reconciliation;
+    if(!meta)return null;
+    const record=read('reconciliation-current');
+    const migration=currentMigration();
+    const executionDigest=migration?.journal?digest(migration.journal):null;
+    if(!record||!integer(record.version)||record.version<meta.version||typeof record.digest!=='string'||
+        digest(record.journal)!==record.digest||(record.version===meta.version&&record.digest!==meta.digest)||
+        record.journal?.binding?.manifestDigest!==state.manifest?.digest||
+        record.journal?.binding?.approvalId!==state.approval?.id||
+        record.journal?.binding?.executionDigest!==executionDigest||
+        !scopeMatches(record.journal?.binding?.scope))invalid();
+    if(record.version>meta.version){state.reconciliation={version:record.version,digest:record.digest,
+      status:record.journal.status??'running'};save();}
+    return record;
+  }
+  function saveReconciliation(journal) {
+    const migration=currentMigration();
+    const executionDigest=migration?.journal?digest(migration.journal):null;
+    if(failed||recheck||state.stale||!currentApproval()||!journal||
+        journal.binding?.manifestDigest!==state.manifest?.digest||journal.binding?.approvalId!==state.approval?.id||
+        journal.binding?.executionDigest!==executionDigest||!scopeMatches(journal.binding?.scope))invalid();
+    const version=(state.reconciliation?.version??0)+1;
+    const record={version,journal,digest:digest(journal)};
+    write('reconciliation-current',record);
+    state.reconciliation={version,digest:record.digest,status:journal.status??'running'};
+    save();
     return record;
   }
   function saveApproval(manifestDigest) {
@@ -438,7 +518,10 @@ export function openMission(root, scope, limits, audit = () => {}) {
     for (let i = 0; i < (previous.formats?.done ?? 0); i++) unlinkSync(join(dir, 'formats-' + i + (previous.formatVersions?.[i] ? '-new' : '')));
     for (const name of ['matches', 'logical-hashes', 'classification-0', 'classification-1']) if (existsSync(join(dir, name))) unlinkSync(join(dir, name));
     for (const name of readdirSync(dir))
-      if (name === 'planning' || /^manifest-\d+$/.test(name)) unlinkSync(join(dir, name));
+      if (name === 'planning' || /^manifest-\d+$/.test(name) || name === 'migration-current' || name==='reconciliation-current') unlinkSync(join(dir, name));
+    delete state.migration;
+    delete state.reconciliation;
+    save();
     clearHashes();
   }
   const hashes = new Map();
@@ -499,10 +582,19 @@ export function openMission(root, scope, limits, audit = () => {}) {
     save();
   }
   return { classificationRows, globalReport, planningRecord, savePlanning, currentManifest, saveManifest, currentApproval, saveApproval,
+    currentMigration, saveMigration, currentReconciliation, saveReconciliation,
     declineApproval() { return invalidateApproval('user_declined'); },
     finishClassification, reopenComparison, rememberedObjects, evidence, recordFormat, globalHashes, rememberLogical, finishGlobal, close, save, append, logicalPage, recordZip, window, reset, summary, cached, remember, checkpoint,
     get recheck() { return recheck; },
-    checked() { recheck = false; currentApproval(); },
+    checked() {
+      recheck = false;
+      currentApproval();
+      if (state.reconciliation) {
+        clearReconciliation();
+        save();
+        audit('reconciliation_requires_revalidation', { digest:state.manifest?.digest });
+      }
+    },
     invalidate() {
       if (state.planning || state.manifest) invalidatePlanning('source_changed');
       else invalidateApproval('source_changed');

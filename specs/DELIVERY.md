@@ -423,7 +423,7 @@ scripted local model. See [reproduction instructions](../docs/DEVELOPMENT.md#loc
 
 ## Approved roadmap
 
-Identifiers are stable. SPEC-001 through SPEC-010 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
+Identifiers are stable. SPEC-001 through SPEC-011 and SPEC-013 have feature specifications. Other entries await individual specifications. Row order indicates delivery sequence. Dependencies describe the capabilities needed for delivery. Apply resource controls, evidence capture, privacy and negative tests in each increment.
 
 | ID | Outcome | Depends on |
 | --- | --- | --- |
@@ -438,8 +438,8 @@ Identifiers are stable. SPEC-001 through SPEC-010 and SPEC-013 have feature spec
 | [SPEC-008](008-reorganisation-planning/spec.md) | Iteratively plan preservation, exclusions and collision-free organisation with the user. Estimate costs and compressed source versus expanded destination sizes | SPEC-007 |
 | [SPEC-009](009-deterministic-migration-manifest/spec.md) | Human- and machine-readable deterministic manifest accounting for every object, archive hierarchy, entry, mapping, exclusion and unresolved decision | SPEC-008 |
 | [SPEC-010](010-human-review-and-approval/spec.md) | Human review and explicit approval bound to immutable manifest digest, source scope and destination. Block conflicts and unresolved decisions, invalidate changed approvals | SPEC-009 |
-| SPEC-011 | Separately permissioned, deterministic execution into a distinct, pre-provisioned bucket. Recheck approval and source identity, copy or recursively extract approved files, preserve metadata where practical and prevent overwrites. Support progress, cancellation and idempotent recovery | SPEC-010, SPEC-003 and applicable format readers |
-| SPEC-012 | Verify integrity and reconcile every operation and exclusion against the manifest. Confirm verified retained equivalents, no archive containers and actual storage change. Report failures and block completion on unresolved archives or unmet checks | SPEC-009, SPEC-011 |
+| [SPEC-011](011-deterministic-migration-execution/spec.md) | Separately permissioned, deterministic execution into a distinct, pre-provisioned bucket. Recheck approval and source identity, copy or recursively extract approved files, preserve metadata where practical and prevent overwrites. Support progress, cancellation and idempotent recovery | SPEC-010, SPEC-003 and applicable format readers |
+| [SPEC-012](012-integrity-reconciliation/spec.md) | Verify integrity and reconcile every operation and exclusion against the manifest. Confirm verified retained equivalents, no archive containers and actual storage change. Report failures and block completion on unresolved archives or unmet checks | SPEC-009, SPEC-011 |
 
 Each subsequent feature must expose its prerequisites, evidence, blockers and next action to SPEC-013. SPEC-012 must verify the full workflow including restart after completion.
 
@@ -458,6 +458,76 @@ manifest review, explicit approval, unresolved-item blocking and absence of
 extra S3 or model calls during approval. Backend tests cover forged and stale
 requests, duplicate submissions, concurrent decisions, plan invalidation,
 scope isolation, restart recheck and corrupt approval records. No live cloud
-writes were used. SPEC-011 execution remains unimplemented.
+writes were used. SPEC-011 now has a synthetic browser workflow; no live
+migration was performed.
+
+## [SPEC-011](011-deterministic-migration-execution/spec.md) · Migration execution
+
+SPEC-011 is **complete** for its specified execution scope. The app has a
+deterministic executor, a checksummed durable mission journal, authenticated
+start/status/pause/cancel routes, and approval-bound browser controls. It
+assumes a separate destination role with a session policy scoped to one exact
+manifest key. The final S3 request guard allows only exact-key GET/HEAD and
+conditional PUT; the source role remains read-only. Standalone files and
+selected ZIP, TAR, GZIP, 7z and RAR members use conditional source reads and
+streamed SHA-256 checks; ZIP CRC validation is retained. Nested sequential
+archives reopen the saved parent chain. Packaged documents are preserved
+byte-for-byte. Existing destination objects are accepted only after matching
+size and SHA-256. Each run has bounded request, byte, object, archive, journal,
+temporary-storage and six-hour execution limits. Execution stops at
+`ready_for_verification`; SPEC-012 owns final reconciliation.
+
+At SPEC-011 completion, `npm test` passed **162/162**. Its focused suites
+passed **27/27**.
+Their synthetic cases cover the approval/source/scope/revision rejection
+matrix, standalone and nested archive extraction, packaged files, exclusions
+and source-container accounting, hostile and colliding keys, concurrent
+conditional creates, existing-object equality and conflict, source changes,
+metadata, uncertain writes, cancellation at read/transfer/write/checkpoint
+boundaries, request/byte/object/deadline limits, throttling and timeout
+categories, audit/checkpoint failure, and resume after restart. The full Firefox
+manifest workflow passes **5/5** with synthetic services and exercises approval,
+execution, progress, pause, cancel and resume. Archive readers enforce
+input/output and expansion caps, CPU and wall-clock timeouts, and a 512 MiB
+memory ceiling (with an RSS monitor on macOS); synthetic archive tests exercise
+traversal, expansion and private temporary extraction. No live migration, IAM
+change or provisioning was performed.
+
+Conditional single-PUT execution currently limits an individual destination
+object to 5 GB. A live migration requires a separately configured and
+pre-provisioned destination role, which remains intentionally outside this
+feature and must be granted by the operator. SPEC-012 is the next roadmap item.
 
 Format extensions feed the same inventory and downstream checks. Unsupported archives remain explicit blockers to completion. Never copy them intact. Migration remains incomplete until SPEC-012 verifies the result.
+
+## [SPEC-012](012-integrity-reconciliation/spec.md) · Integrity verification and reconciliation
+
+The authenticated browser runs deterministic post-migration verification. It
+validates the approved manifest and terminal execution journal, checks every
+preserved destination object by size and SHA-256, verifies duplicate exclusions
+against their retained copies, accounts for exclusions and source containers,
+and requires the full destination bucket key set to equal approved destination
+writes. A separate temporary role session performs full-bucket listing; each
+object read uses a temporary exact-key session. Reconciliation progress and
+results are saved in a private checksummed journal bound to the manifest,
+approval and execution journal. The browser can pause, cancel and resume. A
+process restart requires source recheck and a fresh destination verification
+before completion can reappear. No model call is needed for this stage.
+
+The result reports destination object count, destination bytes, source physical
+bytes and their content-volume difference. This is not an estimate of AWS
+billing or historical storage change. Unexpected destination objects are
+reported as blockers and are never deleted or modified.
+
+The destination role needs `s3:ListBucket` on the exact configured bucket ARN
+for verification, in addition to destination object read/write grants for
+SPEC-011. The application does not change IAM.
+
+Verification evidence: `npm test` passes **172/172**. The SPEC-012 engine,
+transport and browser API suites pass **17/17**. The synthetic Firefox workflow
+passes **5/5**, including the UI path from migration through destination
+verification and verified completion. Tests cover destination pagination,
+exact key-set checks, size and hash mismatches, changed final inventory,
+resource limits, cancellation and revalidation on resume and process restart.
+All tests use synthetic services; no live migration, destination write, IAM
+change or resource provisioning was performed.

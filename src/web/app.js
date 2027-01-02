@@ -3,6 +3,8 @@ let code, revision, provider, stopped = false;
 let explorePage = 0, planPage = 0, planResult;
 const planEdits = new Map();
 let manifestPageNumber = 0, currentManifestDigest, currentApprovalStatus = null, restoringManifest = false;
+let migrationPollToken = 0;
+let reconciliationPollToken = 0;
 const status = message => $('#status').textContent = message;
 let check;
 function duration(seconds) {
@@ -283,6 +285,110 @@ $('#declineManifest').addEventListener('click',async()=>{
   } catch { $('#approvalStatus').textContent='Could not record the decision. Refresh the current manifest and try again.'; }
   finally { $('#declineManifest').disabled=false; }
 });
+function showMigration(result) {
+  const row = $('#migrationExecution');
+  const value = result?.status ?? 'not_started';
+  row.hidden = currentApprovalStatus !== 'approved' && value === 'not_started';
+  const labels = {
+    not_started:'Approved and ready. Start the deterministic migration when you are ready.',
+    running:'Migration is running. Progress is checkpointed after each manifest operation.',
+    interrupted:'The previous run stopped unexpectedly. Resume to inspect uncertain writes and continue safely.',
+    paused:'Migration is paused. Resume to continue from the saved operation journal.',
+    cancelled:'Migration was cancelled. Resume to continue from the saved operation journal.',
+    partial:'Migration is incomplete. Review the counts and resume after the cause is resolved.',
+    blocked:'Migration is blocked. Check the configured destination executor role and saved approval.',
+    ready_for_verification:'All approved operations have execution checkpoints. SPEC-012 verification is still required.',
+  };
+  $('#migrationStatus').textContent = result?.executorConfigured === false && value === 'not_started'
+    ? 'Approved and ready, but DESTINATION_EXECUTOR_ROLE_ARN is not configured. Add the separate role setting before execution.'
+    : labels[value] ?? 'Migration state: ' + value.replaceAll('_',' ');
+  if(value==='blocked'&&result?.result?.reason==='migration_transfer_limit')
+    $('#migrationStatus').textContent='This manifest exceeds the 500 GB migration transfer limit. No migration operation was dispatched.';
+  if(value==='blocked'&&result?.result?.reason==='migration_checkpoint_limit')
+    $('#migrationStatus').textContent='The operation journal would exceed its safe size limit. No migration operation was dispatched.';
+  const counts = result?.counts;
+  $('#migrationCounts').textContent = counts ? `${number(counts.completed)} completed · ${gb(counts.completedBytes ?? 0)} of ${gb(counts.plannedBytes ?? 0)} planned destination bytes written and checked · ${number(counts.excluded)} excluded · ${number(counts.accounted)} accounted · ${number(counts.failed)} failed · ${number(counts.pending)} pending` : '';
+  $('#startMigration').hidden = value === 'running' || value === 'ready_for_verification';
+  $('#startMigration').disabled = result?.executorConfigured === false;
+  $('#pauseMigration').hidden = value !== 'running';
+  $('#cancelMigration').hidden = value !== 'running';
+  if(result?.mission && ['reconcile','complete'].includes(result.mission.next)) {
+    reconciliationPollToken++;
+    refreshReconciliation(reconciliationPollToken);
+  }
+  if (value === 'running') {
+    const token = migrationPollToken;
+    setTimeout(() => refreshMigration(token), 1000);
+  }
+}
+function showReconciliation(result) {
+  const value=result?.status ?? 'not_started';
+  $('#reconciliation').hidden=currentApprovalStatus!=='approved' || !['reconcile','complete'].includes(result?.mission?.next) &&
+    !['running','interrupted','paused','cancelled','blocked','verified'].includes(value);
+  const labels={
+    not_started:'Migration operations are ready. Verify every destination object and exclusion before completion.',
+    running:'Destination verification is running. Object hashes and progress are checkpointed.',
+    interrupted:'The previous verification stopped unexpectedly. Resume to re-list and re-hash destination objects.',
+    paused:'Verification is paused. Resume to continue safely.',
+    cancelled:'Verification was cancelled. Resume to run the remaining checks.',
+    blocked:'Verification found a mismatch or could not complete. Review the result, resolve the cause, then run again.',
+    verified:'Destination integrity and manifest accounting are verified.',
+    complete:'Destination integrity and manifest accounting are verified.',
+  };
+  $('#reconciliationStatus').textContent=result?.verifierConfigured===false && value==='not_started'
+    ? 'The destination verification role is not configured.' : labels[value] ?? 'Verification state: '+value.replaceAll('_',' ');
+  const c=result?.counts, r=result?.result;
+  $('#reconciliationCounts').textContent=c ? `${number(c.verified??0)} objects verified · ${number(c.excluded??0)} exclusions checked · ${number(c.accounted??0)} containers or directories accounted · ${number(c.failed??0)} failed · ${number(c.pending??0)} pending` : '';
+  if(r?.destinationObjectCount!==undefined) $('#reconciliationCounts').textContent+=` · ${number(r.destinationObjectCount)} destination objects · ${gb(r.destinationBytes??0)} destination bytes · content volume difference ${gb(Math.abs(r.contentVolumeDifference??0))}${(r.contentVolumeDifference??0)<0?' below':' above'} source physical bytes`;
+  if(result?.mission?.next==='complete') {
+    $('#stage').textContent='Verified complete';
+    $('#nextAction').textContent='No further action required';
+    $('#why').textContent='Integrity and accounting verified against the approved manifest '+(r?.digest??'');
+    $('.actions').hidden=true;
+  }
+  $('#startReconciliation').hidden=value==='running';
+  $('#startReconciliation').disabled=result?.verifierConfigured===false;
+  $('#pauseReconciliation').hidden=value!=='running';
+  $('#cancelReconciliation').hidden=value!=='running';
+  if(value==='running') { const token=reconciliationPollToken; setTimeout(()=>refreshReconciliation(token),1000); }
+}
+async function refreshReconciliation(token=reconciliationPollToken) {
+  if(token!==reconciliationPollToken||!revision)return;
+  try { showReconciliation(await (await request('/reconciliation-status',{revision})).json()); }
+  catch { $('#reconciliationStatus').textContent='Could not refresh verification progress. Reconnect and check the saved mission before resuming.'; }
+}
+$('#startReconciliation').addEventListener('click',async()=>{
+  $('#startReconciliation').disabled=true;
+  try { const result=await (await request('/reconciliation-start',{revision,digest:currentManifestDigest})).json();
+    reconciliationPollToken++; showReconciliation(result); refreshReconciliation(reconciliationPollToken);
+  } catch { $('#reconciliationStatus').textContent='Verification could not start. Check the current approval, execution journal and destination role permissions.'; }
+  finally { $('#startReconciliation').disabled=false; }
+});
+for(const [id,path] of [['pauseReconciliation','/reconciliation-pause'],['cancelReconciliation','/reconciliation-cancel']])
+  $('#'+id).addEventListener('click',async()=>{
+    try { await request(path,{revision}); $('#reconciliationStatus').textContent=path.endsWith('pause')?'Pausing verification…':'Cancelling verification…'; }
+    catch { $('#reconciliationStatus').textContent='Verification could not be stopped. Refresh its checkpoint before continuing.'; }
+  });
+async function refreshMigration(token = migrationPollToken) {
+  if (token !== migrationPollToken || !revision) return;
+  try { showMigration(await (await request('/migration-status',{revision})).json()); }
+  catch { $('#migrationStatus').textContent='Could not refresh migration progress. Reconnect and check the saved mission before resuming.'; }
+}
+$('#startMigration').addEventListener('click',async()=>{
+  $('#startMigration').disabled=true;
+  try {
+    const result=await (await request('/migration-start',{revision,digest:currentManifestDigest})).json();
+    migrationPollToken++;
+    showMigration(result);
+    refreshMigration(migrationPollToken);
+  } catch { $('#migrationStatus').textContent='Execution could not start. Check current approval, source evidence and destination role configuration.'; }
+  finally { $('#startMigration').disabled=false; }
+});
+for (const [id,path] of [['pauseMigration','/migration-pause'],['cancelMigration','/migration-cancel']])
+  $('#' + id).addEventListener('click',async()=>{
+    try { await request(path,{revision}); $('#migrationStatus').textContent=path.endsWith('pause')?'Pausing after the current in-flight operation…':'Cancelling after the current in-flight operation…'; }
+    catch { $('#migrationStatus').textContent='The migration could not be stopped. Refresh its checkpoint before continuing.'; }
+  });
 $('#savePlan').addEventListener('click', async () => {
   const updates = Array.from(document.querySelectorAll('.planPath')).map(path => ({id:path.dataset.id,destinationPath:path.value,
     disposition:document.querySelector(`.planDisposition[data-id="${path.dataset.id}"]`).value}));
@@ -429,6 +535,14 @@ function showMission(m) {
   }
   if(m.planning) showPlanResult({ ...m.planning, items:Object.entries(m.planning.items ?? {}).map(([id,item])=>({id,...item})) });
   currentApprovalStatus=m.approval?.status ?? null;
+  if (currentApprovalStatus === 'approved' || m.migration) {
+    migrationPollToken++;
+    refreshMigration(migrationPollToken);
+  } else { migrationPollToken++; $('#migrationExecution').hidden=true; }
+  if(currentApprovalStatus==='approved' && (m.migration || m.reconciliation)) {
+    reconciliationPollToken++;
+    refreshReconciliation(reconciliationPollToken);
+  } else { reconciliationPollToken++; $('#reconciliation').hidden=true; }
   showSpend(m.spend);
   if (m.destination) {
     $('#guide').hidden = false;
@@ -444,7 +558,7 @@ function showMission(m) {
       complete: ['Verified complete', 'No further action required', 'Integrity and accounting verified against the approved manifest ' + (m.reconciliation?.digest ?? '')],
       manifest: ['6 · Manifest', 'Review the deterministic manifest', 'The plan is complete. Generate and review its immutable, read-only manifest, including unresolved items, before the separate approval step.'],
       approval: ['7 · Approval', 'Review and approve the manifest', 'Review the exact manifest, digest and source and destination scope. Approval records permission for SPEC-011 only. No migration will run here.'],
-      approved: ['7 · Approved', 'Manifest approved for SPEC-011', 'This exact manifest and scope were approved. Execution is not implemented here, and no migration has run.'],
+      approved: ['7 · Approved', 'Manifest approved for SPEC-011', 'The approved manifest is ready for deterministic execution. Review migration status below; the run does not verify completion.'],
       approval_recheck: ['6 · Validate source', 'Recheck the saved source before approval', 'Approval is unavailable until saved source evidence has been checked again. AWS listing charges may apply.'],
       manifest_blocked: ['6 · Manifest review', 'Resolve manifest blockers', 'The manifest is saved for review. Unresolved occurrences block approval. Resolve them in the plan and generate a new manifest.'],
       reconcile: ['Verify', 'Reconciliation required', 'Verify retained files and exclusions before completing the migration.'],

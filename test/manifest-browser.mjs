@@ -152,3 +152,73 @@ test('Firefox pages through and saves mappings beyond the first 100 occurrences'
   await page.waitForFunction(()=>document.querySelector('#suggestionStatus').textContent.includes('Saved changes for these occurrences'));
   assert.equal(await page.$eval('.planPath',element=>element.value),'organized/final.txt');
 });
+
+test('Firefox starts an approved synthetic migration and shows execution checkpoints', {timeout:90000}, async t => {
+  const {default:puppeteer}=await import(process.env.PUPPETEER_MODULE||'puppeteer-core');
+  const {createHash}=await import('node:crypto');
+  const {Readable}=await import('node:stream');
+  const root=mkdtempSync(join(tmpdir(),'migration-browser-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const body=Buffer.from('browser migration fixture');
+  const sha256=createHash('sha256').update(body).digest('hex');
+  const saved=new Map(), writes=[];
+  let hashes=0;
+  const hashStarted=[];
+  const migrationAdapters={
+    source:{async hash(item,signal){
+      hashes++;
+      if(hashes<=2){let started;const began=new Promise(resolve=>{started=resolve;});hashStarted.push(began);started();
+        await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));}
+      return {size:item.expandedSize,sha256};
+    },async transfer(item,signal,put){
+      signal.throwIfAborted();await put(Readable.from([body]));return {size:body.length,sha256};}},
+    destination:{async inspect(key){return saved.has(key)?{size:saved.get(key).length}:null;},
+      async hash(key){return {size:saved.get(key).length,sha256:createHash('sha256').update(saved.get(key)).digest('hex')};},
+      async putIfAbsent(key,stream){const chunks=[];for await(const chunk of stream)chunks.push(chunk);
+        assert.equal(saved.has(key),false);saved.set(key,Buffer.concat(chunks));writes.push(key);}},
+  };
+  const reconciliationAdapter={async list(){return [...saved].map(([key,value])=>({key,size:value.length,etag:'"target"'}));},
+    async hash(key){const value=saved.get(key);return {size:value.length,sha256:createHash('sha256').update(value).digest('hex')};}};
+  const app=await fixture(t,{missionRoot:root,destination:'target-demo',migrationAdapters,reconciliationAdapter,calls:[overview,null],
+    objects:[{name:'notes.txt',size:body.length}]});
+  const browser=await puppeteer.launch({browser:'firefox',executablePath:process.env.FIREFOX,headless:true,args:['-no-remote','-new-instance']});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();page.setDefaultTimeout(15000);
+  const see=async value=>{
+    try{await page.waitForFunction(text=>document.body.innerText.includes(text),{},value);}
+    catch{assert.fail(`Missing ${value}. Page text was ${await page.evaluate(()=>document.body.innerText)}`);}
+  };
+  await page.goto(app.origin);await page.type('#code',app.code);await page.click('#login button');await see('fixture may receive');
+  await page.click('#scan');await page.waitForSelector('#assess:enabled');
+  await page.click('#assess');await page.waitForSelector('#verify:enabled');
+  await page.click('#verify');await page.waitForSelector('#classify:enabled');
+  await page.click('#classify');await page.waitForSelector('#buildPlan:enabled');
+  await page.click('#buildPlan');await see('Ready for manifest generation');
+  await page.click('#createManifest');await see('1 occurrences');
+  await page.click('#approveManifest');await see('Manifest approved · record');
+  await page.waitForSelector('#startMigration:enabled');
+  await page.click('#startMigration');
+  await hashStarted[0];
+  await page.waitForFunction(()=>!document.querySelector('#pauseMigration').hidden);
+  await page.click('#pauseMigration');
+  await see('Migration is paused.');
+  assert.equal(writes.length,0);
+  await page.click('#startMigration');
+  await hashStarted[1];
+  await page.waitForFunction(()=>!document.querySelector('#cancelMigration').hidden);
+  await page.click('#cancelMigration');
+  await see('Migration was cancelled.');
+  assert.equal(writes.length,0);
+  await page.click('#startMigration');
+  await see('All approved operations have execution checkpoints. SPEC-012 verification is still required.');
+  await see('1 completed');
+  assert.equal(writes.length,1);
+  assert.equal(await page.evaluate(()=>document.querySelector('#migrationExecution').hidden),false);
+  await page.waitForSelector('#startReconciliation:enabled');
+  await page.click('#startReconciliation');
+  await see('Destination integrity and manifest accounting are verified.');
+  await see('VERIFIED COMPLETE');
+  await see('1 objects verified');
+  assert.equal(await page.$eval('#reconciliation',element=>element.hidden),false);
+  await app.shutdown();
+});

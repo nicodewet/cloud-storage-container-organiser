@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hint } from './inventory.mjs';
 import { GuardrailError, transientRead } from './s3.mjs';
@@ -59,6 +61,47 @@ export async function decodeArchive(data, name, depth, signal, sensitive = () =>
   return result;
 }
 
+// Extract one already-reviewed logical leaf into an app-created private temp
+// directory. The archive reader receives only the bounded bytes and an ordinal;
+// it never receives a user-selected filesystem path.
+export async function extractArchiveMember(data, name, depth, index, signal, scratchRoot) {
+  if (!Buffer.isBuffer(data) || data.length > maxInput || !Number.isSafeInteger(index) || index < 0)
+    throw new GuardrailError('archive_extract_limit');
+  const privateRoot = scratchRoot ?? mkdtempSync(join(tmpdir(), 'storage-migration-'), { mode:0o700 });
+  const ownsRoot = !scratchRoot;
+  const rootInfo = lstatSync(privateRoot);
+  if (!rootInfo.isDirectory() || (rootInfo.mode & 0o077) || rootInfo.uid !== process.getuid?.())
+    throw new GuardrailError('archive_temp_scope_invalid');
+  const dir = mkdtempSync(join(privateRoot, 'entry-'), { mode:0o700 });
+  const output = join(dir, 'selected-entry');
+  try {
+    await new Promise((resolve, reject) => {
+      const child = execFile(python, ['-I','-B',helper,'--extract',String(index),output], {
+        cwd:'/', env:{LANG:'en_US.UTF-8'}, signal, timeout:30000, killSignal:'SIGKILL', maxBuffer:65536,
+      }, error => { clearInterval(watch); error ? reject(error) : resolve(); });
+      const watch = process.platform === 'darwin' ? setInterval(() => {
+        if (!child.pid || child.exitCode !== null) return;
+        execFile('/bin/ps',['-o','rss=','-p',String(child.pid)],{env:{},timeout:500},(error,rss)=>{
+          if (child.exitCode === null && (error || Number(rss) > 512 * 1024)) child.kill('SIGKILL');
+        });
+      },250) : undefined;
+      child.stdin.on('error',()=>{});
+      child.stdin.write(JSON.stringify({name,depth})+'\n');
+      child.stdin.end(data);
+    });
+    const info = statSync(output);
+    if (!info.isFile() || info.size > maxInput) throw new GuardrailError('archive_extract_limit');
+    return { size:info.size, stream:createReadStream(output), cleanup:() => {
+      rmSync(dir,{recursive:true,force:true});
+      if (ownsRoot) rmSync(privateRoot,{recursive:true,force:true});
+    } };
+  } catch {
+    rmSync(dir,{recursive:true,force:true});
+    if (ownsRoot) rmSync(privateRoot,{recursive:true,force:true});
+    throw new GuardrailError(signal.aborted ? 'request_cancelled' : 'archive_extract_failed_or_limit');
+  }
+}
+
 export function* sources(mission) {
   let zip = 0;
   for (let p = 0; p < mission.state.pages; p++) {
@@ -93,7 +136,7 @@ export async function inspectAdditional(item, read, signal, sensitive) {
       if (!root.source.size || root.source.size > maxInput) return { issue: 'archive_input_limit' };
       data = await read(0, root.source.size);
     }
-    return await decodeArchive(data, name, depth, signal, sensitive);
+    return { ...await decodeArchive(data, name, depth, signal, sensitive), depth };
   } catch (err) {
     if (transientRead(err)) return { issue: transientRead(err) };
     if (err instanceof ZipIssue) return { issue: err.message };

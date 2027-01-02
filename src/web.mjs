@@ -16,10 +16,38 @@ import { downloadRates } from './download-approval.mjs';
 import { explore, inspectOccurrence } from './explorer.mjs';
 import { makePlan, PLAN_PAGE_SIZE, planningPrompt, withPlanningQuestionStatus } from './planning.mjs';
 import { generateManifest, manifestPage } from './manifest.mjs';
+import { runMigration } from './migration.mjs';
+import { runReconciliation } from './reconciliation.mjs';
+import { createDestinationBucket, createDestinationVerifier } from './migration-s3.mjs';
+import { createMigrationAdapters, cleanupStaleMigrationScratch } from './migration-adapters.mjs';
+import { ReadOnlyBucket } from './s3.mjs';
 
 const assets = new Map([['/', 'index.html'], ['/app.js', 'app.js'], ['/style.css', 'style.css']]
   .map(([path, file], i) => [path, { type: ['text/html', 'text/javascript', 'text/css'][i],
     body: readFileSync(new URL('./web/' + file, import.meta.url)) }]));
+
+function countMigrationRows(journal) {
+  const counts = { completed:0, excluded:0, accounted:0, failed:0, inProgress:0, pending:0,
+    completedBytes:0, plannedBytes:journal.plannedBytes ?? 0 };
+  for (const item of Object.values(journal.operations ?? {})) {
+    const name = item.status === 'in_progress' ? 'inProgress' : item.status;
+    if (name in counts) counts[name]++;
+    if (item.status === 'completed') counts.completedBytes += item.size;
+  }
+  return counts;
+}
+
+function countReconciliationRows(journal) {
+  const counts = { verified:0, excluded:0, failed:0, pending:0, actualObjects:0, actualBytes:0 };
+  for (const item of Object.values(journal.operations ?? {})) {
+    if (item.status === 'verified') counts.verified++;
+    else if (item.status === 'excluded') counts.excluded++;
+    else if (item.status === 'failed') counts.failed++;
+    else counts.pending++;
+  }
+  Object.assign(counts, journal.result?.counts ?? {});
+  return counts;
+}
 
 export function startupWarning(provider, reason, step = 'scan') {
   const openai = provider.api === 'responses';
@@ -50,6 +78,7 @@ export function startupWarning(provider, reason, step = 'scan') {
 }
 
 export async function startWeb(options) {
+  cleanupStaleMigrationScratch();
   const { scope, provider, source, key, audit, limits = WEB_LIMITS } = options;
   const planningRates = downloadRates();
   const code = randomBytes(24).toString('base64url');
@@ -102,6 +131,9 @@ export async function startWeb(options) {
     if (warning && step() === 'assess') throw new Error('assessment_requires_model');
   } catch (error) { mission?.close(); throw error; }
   let chat, active, running, origin, revision, closing = false, firstPage = 0;
+  let migrationJob = null;
+  let migrationController = null, migrationPromise = null;
+  let reconciliationJob=null,reconciliationController=null,reconciliationPromise=null;
   const createChat = () => investigation({ ...options, mission, firstPage, audit: (event, data) => audit(event, { revision, ...data }), limits, sensitive, protect });
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 }, async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
@@ -126,6 +158,152 @@ export async function startWeb(options) {
             !running.interrupt(req.url === '/pause' ? 'paused' : 'cancelled')) return deny(409);
         return res.writeHead(204).end();
       }
+      if (req.url === '/migration-status') {
+        if (!mission || input.revision !== revision || Object.keys(input).length !== 1) return deny(409);
+        let saved;
+        try { saved = mission.currentMigration(); } catch { return deny(409); }
+        const record = migrationJob ? { ...migrationJob, counts:migrationJob.counts ?? saved?.journal.counts } :
+          (saved ? { status:saved.journal.status === 'running' ? 'interrupted' : saved.journal.status,
+          counts:saved.journal.counts ?? null, result:null } : { status:'not_started', counts:null, result:null });
+        return res.end(JSON.stringify({ ...record, executorConfigured:Boolean(options.migrationAdapters ||
+          options.destinationRoleArn || scope.destinationRoleArn), mission:mission.summary() }));
+      }
+      if (req.url === '/migration-start') {
+        if (!mission || input.revision !== revision || Object.keys(input).length !== 2 ||
+            typeof input.digest !== 'string' || !/^[a-f0-9]{64}$/.test(input.digest) ||
+            migrationJob?.status === 'running' || reconciliationJob?.status === 'running' || active) return deny(409);
+        const approval = mission.currentApproval();
+        const plan = mission.planningRecord?.();
+        const planDigest = plan && createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+        const manifest = planDigest && mission.currentManifest(planDigest);
+        if (!approval || !manifest || manifest.digest !== input.digest || mission.recheck || mission.state.stale)
+          return deny(409);
+        if (!plan.ready || plan.blockers.length || plan.conflicts.length || manifest.totals.unresolved || manifest.blockers?.length)
+          return deny(409);
+        const controller = new AbortController();
+        const scopeRecord = { source:{bucket:scope.bucket,prefix:scope.prefix,owner:scope.owner,region:scope.region},
+          destination:{bucket:scope.destination,owner:scope.destinationOwner,region:scope.destinationRegion} };
+        const destinationRoleArn = options.destinationRoleArn ?? scope.destinationRoleArn;
+        let sourceBucket, destination;
+        try {
+          if (!options.migrationAdapters) {
+            sourceBucket = new ReadOnlyBucket(scope, limits, audit, { masterCredentials:source });
+            destination = createDestinationBucket({ scope, source, roleArn:destinationRoleArn,
+              transport:options.migrationTransport, stsTransport:options.migrationStsTransport,
+              maxObjectBytes:options.maxMigrationObjectBytes });
+          }
+        } catch (error) {
+          sourceBucket?.close(); destination?.close?.();
+          audit('migration_start_blocked', { reason:typeof error?.code === 'string' && /^[a-z_]{1,80}$/.test(error.code)
+            ? error.code : 'destination_executor_unavailable' });
+          return res.writeHead(409, {'content-type':'application/json'}).end(JSON.stringify({status:'blocked',reason:'destination_executor_unavailable'}));
+        }
+        const adapters = options.migrationAdapters ?? createMigrationAdapters({ mission,bucket:sourceBucket,destination,scope });
+        migrationJob = { status:'running', counts:null, result:null };
+        const checkpoint = {
+          async load() { return mission.currentMigration()?.journal ?? null; },
+          async save(journal) { journal.status = 'running'; journal.counts = countMigrationRows(journal); mission.saveMigration(journal); },
+        };
+        audit('migration_started', { digest:manifest.digest, approvalId:approval.id });
+        migrationController = controller;
+        migrationPromise = runMigration({ manifestRecord:manifest, approval, scope:scopeRecord, source:adapters.source,
+          destination:adapters.destination, checkpoint, signal:controller.signal,
+          approvalValid:async current => !mission.recheck && !mission.state.stale &&
+            mission.currentApproval()?.id === current.approvalId,
+          emit:event => { migrationJob = { ...migrationJob, event, counts:event.counts ?? migrationJob?.counts }; },
+          audit:(event,data) => audit(event,data) }).then(result => {
+            const status = result.status === 'cancelled' ? (migrationJob?.stopReason ?? 'cancelled') : result.status;
+            const saved = mission.currentMigration();
+            if (saved) { saved.journal.status = status; saved.journal.counts = result.counts; mission.saveMigration(saved.journal); }
+            migrationJob = { status, counts:result.counts, result };
+            audit('migration_run_finished', { status, counts:result.counts });
+          }).catch(error => {
+            migrationJob = { status:'blocked', counts:null, result:{ reason:typeof error?.code === 'string' && /^[a-z_]{1,80}$/.test(error.code)
+              ? error.code : 'migration_checkpoint_or_audit_failed' } };
+            try { audit('migration_run_failed', { reason:migrationJob.result.reason }); } catch {}
+          }).finally(() => { sourceBucket?.close(); destination?.close?.(); adapters.close?.(); migrationController = null; });
+        return res.writeHead(202, {'content-type':'application/json'}).end(JSON.stringify({status:'running'}));
+      }
+      if (req.url === '/migration-cancel' || req.url === '/migration-pause') {
+        if (!migrationJob || migrationJob.status !== 'running' || input.revision !== revision ||
+            Object.keys(input).length !== 1) return deny(409);
+        migrationJob.stopReason = req.url === '/migration-pause' ? 'paused' : 'cancelled';
+        migrationController?.abort();
+        audit(req.url === '/migration-pause' ? 'migration_paused' : 'migration_cancelled');
+        return res.writeHead(204).end();
+      }
+      if (req.url === '/reconciliation-status') {
+        if (!mission || input.revision !== revision || Object.keys(input).length !== 1) return deny(409);
+        let saved;
+        try { saved = mission.currentReconciliation(); } catch { return deny(409); }
+        const record = reconciliationJob ? { ...reconciliationJob, counts:reconciliationJob.counts ?? saved?.journal.counts } :
+          (saved ? { status:saved.journal.status === 'running' ? 'interrupted' : saved.journal.status,
+            counts:saved.journal.counts ?? null, result:saved.journal.result ?? null } :
+            { status:'not_started', counts:null, result:null });
+        return res.end(JSON.stringify({ ...record, verifierConfigured:Boolean(options.reconciliationAdapter ||
+          options.destinationRoleArn || scope.destinationRoleArn), mission:mission.summary() }));
+      }
+      if (req.url === '/reconciliation-start') {
+        if (!mission || input.revision !== revision || Object.keys(input).length !== 2 ||
+            typeof input.digest !== 'string' || !/^[a-f0-9]{64}$/.test(input.digest) ||
+            reconciliationJob?.status === 'running' || migrationJob?.status === 'running' || active) return deny(409);
+        const approval = mission.currentApproval();
+        const plan = mission.planningRecord?.();
+        const planDigest = plan && createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+        const manifest = planDigest && mission.currentManifest(planDigest);
+        const execution = mission.currentMigration();
+        if (!approval || !manifest || manifest.digest !== input.digest || mission.recheck || mission.state.stale ||
+            execution?.journal?.status !== 'ready_for_verification' || !plan.ready || plan.blockers.length ||
+            plan.conflicts.length || manifest.totals.unresolved || manifest.blockers?.length) return deny(409);
+        const controller = new AbortController();
+        const scopeRecord = { source:{bucket:scope.bucket,prefix:scope.prefix,owner:scope.owner,region:scope.region},
+          destination:{bucket:scope.destination,owner:scope.destinationOwner,region:scope.destinationRegion} };
+        const destinationRoleArn = options.destinationRoleArn ?? scope.destinationRoleArn;
+        let verifier;
+        try {
+          verifier = options.reconciliationAdapter ?? createDestinationVerifier({ scope, source,
+            roleArn:destinationRoleArn, transport:options.verificationTransport,
+            stsTransport:options.verificationStsTransport, maxObjects:options.maxReconciliationObjects,
+            maxReadBytes:options.maxReconciliationReadBytes });
+        } catch (error) {
+          audit('reconciliation_start_blocked', { reason:typeof error?.code === 'string' && /^[a-z_]{1,80}$/.test(error.code)
+            ? error.code : 'destination_verifier_unavailable' });
+          return res.writeHead(409, {'content-type':'application/json'}).end(JSON.stringify({status:'blocked',reason:'destination_verifier_unavailable'}));
+        }
+        reconciliationJob = { status:'running', counts:null, result:null };
+        const checkpoint = {
+          async load() { return mission.currentReconciliation()?.journal ?? null; },
+          async save(journal) { if (!journal.status) journal.status='running'; journal.counts=countReconciliationRows(journal); mission.saveReconciliation(journal); },
+        };
+        audit('reconciliation_started', { digest:manifest.digest, approvalId:approval.id });
+        reconciliationController = controller;
+        reconciliationPromise = runReconciliation({ manifestRecord:manifest, approval, scope:scopeRecord,
+          executionJournal:execution.journal, destination:verifier, checkpoint, signal:controller.signal,
+          approvalValid:async current => !mission.recheck && !mission.state.stale &&
+            mission.currentApproval()?.id === current.approvalId,
+          emit:event => { reconciliationJob = { ...reconciliationJob, event, counts:event.counts ?? reconciliationJob?.counts }; },
+          audit:(event,data) => audit(event,data) }).then(result => {
+            const status = result.status === 'cancelled' ? (reconciliationJob?.stopReason ?? 'cancelled') : result.status;
+            const saved = mission.currentReconciliation();
+            if (saved) { saved.journal.status=status; saved.journal.counts=result.counts; mission.saveReconciliation(saved.journal); }
+            reconciliationJob = { status, counts:result.counts, result:result.result ?? result };
+            audit('reconciliation_run_finished', { status, counts:result.counts });
+          }).catch(error => {
+            reconciliationJob = { status:'blocked', counts:null, result:{ reason:typeof error?.code === 'string' && /^[a-z_]{1,80}$/.test(error.code)
+              ? error.code : 'reconciliation_checkpoint_or_audit_failed' } };
+            try { audit('reconciliation_run_failed', { reason:reconciliationJob.result.reason }); } catch {}
+          }).finally(() => { verifier?.close?.(); reconciliationController=null; });
+        return res.writeHead(202, {'content-type':'application/json'}).end(JSON.stringify({status:'running'}));
+      }
+      if (req.url === '/reconciliation-cancel' || req.url === '/reconciliation-pause') {
+        if (!reconciliationJob || reconciliationJob.status !== 'running' || input.revision !== revision ||
+            Object.keys(input).length !== 1) return deny(409);
+        reconciliationJob.stopReason=req.url==='/reconciliation-pause'?'paused':'cancelled';
+        reconciliationController?.abort();
+        audit(req.url==='/reconciliation-pause'?'reconciliation_paused':'reconciliation_cancelled');
+        return res.writeHead(204).end();
+      }
+      if (migrationJob?.status === 'running') return deny(409);
       if (req.url === '/download-decision') {
         if (!active || !running || input.revision !== revision || Object.keys(input).length !== 3 ||
             !running.decide(input.id, input.allow)) return deny(409);
@@ -354,9 +532,13 @@ export async function startWeb(options) {
   server.maxConnections = 24;
   async function shutdown() {
     closing = true;
+    if (migrationJob?.status === 'running') migrationController?.abort();
+    if (reconciliationJob?.status === 'running') reconciliationController?.abort();
     server.close();
     server.closeAllConnections();
     await active?.catch(() => {});
+    await migrationPromise?.catch(() => {});
+    await reconciliationPromise?.catch(() => {});
     await chat?.close();
     mission?.close();
   }
@@ -403,7 +585,8 @@ async function main() {
       : 'Set AWS_PROFILE or provide AWS credentials in the launching shell.');
   const audit = createAudit('logs/web-' + randomUUID() + '.jsonl');
   audit('web_start', { limits });
-  const app = await startWeb({ scope, provider, model, rates, limits, missionRoot: 'state/investigations', key: process.env[provider.credentials.apiKeyEnv], source, audit, checkOnStart: true });
+  const app = await startWeb({ scope, provider, model, rates, limits, missionRoot: 'state/investigations', key: process.env[provider.credentials.apiKeyEnv], source, audit, checkOnStart: true,
+    destinationRoleArn:process.env.DESTINATION_EXECUTOR_ROLE_ARN });
   console.log('Open', app.origin, '\nLocal access code (keep private)', app.code);
   for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => app.shutdown());
 }

@@ -65,8 +65,9 @@ above 4 GiB using virtual offsets. It does not allocate a multi-GB file.
 Run the [guided workflow tests](../test/workflow.test.mjs) separately
 with `node --test test/workflow.test.mjs` or as part of the main suite.
 They use local fixtures, including the bucket and provider checks. The
-Firefox suite exercises the recommended action sequence through the
-planning blocker. Run the browser suite separately to reduce contention. [Web fixtures](../test/fixture.mjs)
+Firefox suite exercises manifest approval and the approved migration through
+destination reconciliation and verified completion. Run the browser suite
+separately to reduce contention. [Web fixtures](../test/fixture.mjs)
 inject synthetic S3 transport and a scripted loopback provider. Tests of
 external authentication intercept fetch before dispatch.
 

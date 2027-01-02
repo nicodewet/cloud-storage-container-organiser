@@ -1,7 +1,10 @@
 // Downstream records must come from trusted deterministic services. No browser
-// route or model supplies these records. SPEC-011 and SPEC-012 are not live yet.
+// route or model supplies these records.
 import { createHash } from 'node:crypto';
+const stable=value=>Array.isArray(value)?value.map(stable):value&&typeof value==='object'
+  ?Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])])):value;
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const same=(a,b)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
 export function nextAction(state, downstream) {
   if (!state.complete) return 'scan';
   if (!state.assessment) return 'assess';
@@ -15,17 +18,25 @@ export function nextAction(state, downstream) {
     const planDigest=digest(state.planning);
     if (!state.manifest || (state.manifest.planDigest && state.manifest.planDigest!==planDigest)) return 'manifest';
     if (state.manifest.unresolved || state.manifest.blockers?.length) return 'manifest_blocked';
-    if (state.approval?.status === 'approved') return 'approved';
+    if (state.approval?.status === 'approved') {
+      const reconciliation=downstream?.reconciliation;
+      if (reconciliation?.current===true&&reconciliation?.success===true&&reconciliation?.integrity===true&&
+          reconciliation?.accounted===true&&reconciliation?.unresolved===0&&reconciliation?.unresolvedArchives===0&&
+          reconciliation.digest===state.manifest.digest&&same(reconciliation.scope,downstream.scope)&&
+          reconciliation.destination===downstream.destination) return 'complete';
+      if (state.migration?.status==='ready_for_verification') return 'reconcile';
+      return state.migration?'migration':'approved';
+    }
     return 'approval';
   }
   if (state.classification?.incomplete || state.classification?.totals.review.count) return 'blocked';
   if (state.global?.incomplete || state.skipped || !downstream) return 'blocked';
   const { manifest, approval, reconciliation } = downstream;
-  if (!manifest?.digest || !manifest.scope || manifest.scope !== downstream.scope ||
+  if (!manifest?.digest || !manifest.scope || !same(manifest.scope,downstream.scope) ||
       !manifest.destination || manifest.destination !== downstream.destination ||
       manifest.sourceCurrent !== true || manifest.accounted !== true || manifest.unresolved !== 0 ||
       manifest.unresolvedArchives !== 0 || manifest.conflicts !== 0) return 'blocked';
-  const bound = record => record?.digest === manifest.digest && record.scope === manifest.scope &&
+  const bound = record => record?.digest === manifest.digest && same(record.scope,manifest.scope) &&
     record.destination === manifest.destination;
   if (!bound(approval) || approval.explicit !== true || approval.current !== true) return 'blocked';
   if (!reconciliation) return 'reconcile';

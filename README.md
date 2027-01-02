@@ -9,10 +9,12 @@ system-generated files.
 
 ## What works today
 
-The current release investigates a source bucket. It cannot yet migrate
-files or verify a destination. Use the CLI for reports or the web UI for
-resumable scans, recursive archive inspection, global duplicate checks,
-file classification and interactive questions. The CLI and
+The current release investigates a source bucket and can run approval-bound
+standalone and archive-member migration through the web UI when a separate
+destination role is configured. The web UI also verifies destination objects
+and reconciles exclusions before reporting completion. Use the CLI for reports or the web UI for resumable scans,
+recursive archive inspection, global duplicate checks, file classification and
+interactive questions. The CLI and
 web application keep separate inventories.
 
 **AI assessment and web conversation require a working provider API key,
